@@ -76,3 +76,23 @@ python3 eval/report.py data/runs/*/ --week w11 --out eval/results/w11
 지표 계산 로직은 `../tests/test_evaluate.py`(7개)로 검증됨: 공격자 오지정·정상구간
 경보가 실제로 FP로 집계되고, GRACE 경계·대응시간·탐지율이 정의대로 나옴.
 `results/`에는 생성된 요약표가 들어갑니다(용량이 작아 올려도 됨).
+
+## 13주차: 규칙·AI·혼합 3자 비교 (`hybrid.py`)
+
+`hybrid.py`가 같은 실험의 규칙 경보와 AI 경보를 합쳐 `alerts_hybrid.jsonl`(detector=`hybrid`)을 만듭니다.
+`evaluate.py`·`report.py`는 이 파일까지 읽어 규칙 / AI / 혼합을 같은 기준으로 표·그래프에 나란히 보여줍니다.
+경보 파일이 있으면 경보가 0개여도 표에 나오므로, 정상 실험에서 세 방식의 오탐 0이 함께 보입니다.
+
+| 옵션 | 판정 |
+|---|---|
+| `--mode or` (기본) | 규칙이나 AI 중 하나라도 경보 → 경보 (탐지율·속도 우선) |
+| `--mode and` | 같은 공격을 5초 안에 둘 다 냈을 때만 경보 (오탐 억제 우선) |
+
+```bash
+python3 eval/hybrid.py --all                 # 또는 실험 폴더 지정
+python3 eval/report.py data/runs/<...> --week w13
+```
+
+- 최종 혼합 기준(투표·가중치)은 14주차 P3 작업이며, 정해지면 `combine()`에 모드를 추가하면 됩니다.
+- AI 성능은 **학습에 안 쓴 실험**으로만 비교합니다(`model/metrics_lab.json`의 `test_runs`).
+- 1차본 결과와 재현 명령: [`results/w13/NOTES.md`](results/w13/NOTES.md)
