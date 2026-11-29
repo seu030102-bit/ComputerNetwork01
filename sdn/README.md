@@ -72,8 +72,25 @@ inbox drop은 보통 실패합니다 → 라이브 검증은 위 “실행 (라�
 - ✅ 단위 테스트: `python -m unittest tests.test_sdn_policy`
 - ⏳ WSL 라이브: 경보 inject → priority=100 drop → 공격자 ping 실패 (로컬에서 확인)
 
-## 다음 (13주차)
+## 13주차 (진행 중) — ★ 사전 차단
 
-- ★ 사전 차단: DHCP 응답으로 IP-MAC-포트 표, 안 맞는 ARP `pre_drop`
-- 차단 시간 제한(`expires_ts`)·허용 목록
-- 5종 공격 차단을 데모 스크립트에 고정
+DHCP ACK로 IP-MAC-포트 대응표를 만들고, 표와 다른 ARP 응답은 포워딩하지 않으며
+`action=pre_drop`을 남깁니다. 사후 차단에는 기본 300초 `hard_timeout`과
+`SDN_ALLOWLIST` 허용 목록이 있습니다.
+
+```bash
+SDN_DHCP_SERVERS=00:00:00:00:00:fd \
+SDN_ALLOWLIST=00:00:00:00:00:fe \
+SDN_BLOCK_TIMEOUT=300 \
+  PYTHONPATH=$PWD osken-manager sdn.l2_switch
+```
+
+| 파일 | 역할 |
+|---|---|
+| `binding.py` | 대응표 (단위 테스트 가능) |
+| `inbox.py` | JSONL tail (`readline` — `tell()` OSError 회귀 방지) |
+
+### 회귀 (PR #11)
+
+`for line in fh` 순회 중 `fh.tell()` → `OSError: telling position disabled by next() call`.
+워처가 예외만 로깅하고 offset이 안 올라가 차단이 멈췄음. `sdn/inbox.py` + 테스트로 고정.
