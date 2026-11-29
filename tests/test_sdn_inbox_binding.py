@@ -10,8 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from sdn.binding import BindingTable  # noqa: E402
+from sdn.compare_modes import render_md, summarize  # noqa: E402
 from sdn.inbox import read_new_records  # noqa: E402
-from sdn.policy import is_allowlisted, make_pre_drop_action  # noqa: E402
+from sdn.policy import (  # noqa: E402
+    is_allowlisted, make_pre_drop_action, make_unblock_action,
+)
+from common.records import endpoint, make, write  # noqa: E402
 
 
 class TestInboxRead(unittest.TestCase):
@@ -88,6 +92,40 @@ class TestPreDropAction(unittest.TestCase):
     def test_allowlist(self):
         self.assertTrue(is_allowlisted("00:00:00:00:00:FE", {"00:00:00:00:00:fe"}))
         self.assertFalse(is_allowlisted("00:00:00:00:00:04", {"00:00:00:00:00:fe"}))
+
+    def test_unblock_action(self):
+        a = make_unblock_action(mac="00:00:00:00:00:04", port=None,
+                                reason="recovery", ok=True, ts=1e9)
+        self.assertEqual(a["action"], "unblock")
+        self.assertEqual(a["target"]["mac"], "00:00:00:00:00:04")
+
+
+class TestCompareModes(unittest.TestCase):
+    def test_summarize_post_vs_pre(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            atk = endpoint("00:00:00:00:00:04", "10.0.0.4", "s1", 4)
+            t0 = 1_700_000_000.0
+            with open(d / "alerts_rule.jsonl", "w", encoding="utf-8") as fh:
+                write(fh, make(
+                    "alert", ts=t0 + 100.0, alert_id="r1", detector="rule",
+                    source="x", attack="arp_spoof", score=1.0, attacker=atk,
+                    victim=None, feature_ts=t0 + 100.0, win=1, summary="",
+                    evidence={}))
+            with open(d / "actions.jsonl", "w", encoding="utf-8") as fh:
+                write(fh, make_pre_drop_action(
+                    ip="10.0.0.1", mac="00:00:00:00:00:04", port=4,
+                    bound_mac="00:00:00:00:00:01", ts=t0 + 90.0))
+                write(fh, make(
+                    "action", ts=t0 + 105.0, action="block", target=atk,
+                    alert_id="r1", reason="post", expires_ts=None,
+                    ok=True, install_ms=1.0))
+            s = summarize(d)
+        self.assertEqual(s["n_pre_drop"], 1)
+        self.assertEqual(s["n_block"], 1)
+        self.assertAlmostEqual(s["alert_to_pre_drop_s"], -10.0)
+        self.assertAlmostEqual(s["alert_to_block_s"], 5.0)
+        self.assertIn("사전", render_md(s))
 
 
 if __name__ == "__main__":

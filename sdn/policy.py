@@ -130,6 +130,30 @@ def make_pre_drop_action(
     )
 
 
+def make_unblock_action(
+    *,
+    mac: str | None,
+    port: int | None = None,
+    reason: str = "admin unblock",
+    ok: bool = True,
+    install_ms: float = 0.0,
+    ts: float | None = None,
+    alert_id: str | None = None,
+) -> dict:
+    """잘못 차단된 호스트 복구(☆ 차단 해제)."""
+    return make(
+        "action",
+        ts=now() if ts is None else ts,
+        action="unblock",
+        target=endpoint(mac=mac, ip=None, sw="s1", port=port),
+        alert_id=alert_id,
+        reason=reason,
+        expires_ts=None,
+        ok=ok,
+        install_ms=float(install_ms),
+    )
+
+
 def is_allowlisted(mac: str | None, allow: set[str]) -> bool:
     if not mac or not allow:
         return False

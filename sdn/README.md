@@ -94,3 +94,21 @@ SDN_BLOCK_TIMEOUT=300 \
 
 `for line in fh` 순회 중 `fh.tell()` → `OSError: telling position disabled by next() call`.
 워처가 예외만 로깅하고 offset이 안 올라가 차단이 멈췄음. `sdn/inbox.py` + 테스트로 고정.
+
+## 14주차 — 사후 vs 사전 비교 · ☆ 복구
+
+```bash
+# 비교 표
+python3 sdn/compare_modes.py data/runs/<run_id> --out eval/results/compare.md
+
+# 잘못 차단된 PC 복구 (컨트롤러 inbox)
+python3 sdn/recover.py --mac 00:00:00:00:00:04 --inbox data/sdn/inbox.jsonl
+```
+
+### 복구 절차 (운영)
+
+1. 대시보드/actions에서 잘못 막힌 MAC·포트 확인  
+2. `python3 sdn/recover.py --mac <mac> --inbox ...` (또는 `--port`)  
+3. `actions.jsonl`에 `action=unblock`, `ok=true` 확인  
+4. 필요 시 해당 호스트에서 ping으로 통신 복구 확인  
+5. 자동 만료: `SDN_BLOCK_TIMEOUT`(기본 300초) hard_timeout으로도 해제됨

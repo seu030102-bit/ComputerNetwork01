@@ -36,7 +36,7 @@ from sdn.inbox import read_new_records  # noqa: E402
 from sdn.policy import (  # noqa: E402
     DEFAULT_BLOCK_TIMEOUT_SEC, DROP_PRIORITY, PRE_DROP_PRIORITY,
     BlockDeduper, block_spec, is_allowlisted, make_block_action,
-    make_pre_drop_action,
+    make_pre_drop_action, make_unblock_action,
 )
 
 
@@ -315,6 +315,64 @@ class L2Switch(app_manager.OSKenApp):
             self._actions_fh = open(self._actions_path, "a", encoding="utf-8")
         write(self._actions_fh, action)
 
+    # ── ☆ 차단 해제 / 복구 ─────────────────────────────────────
+
+    def unblock(self, *, mac: str | None = None, port: int | None = None,
+                reason: str = "admin unblock", dpid: int = 1) -> dict:
+        """drop 흐름 삭제 + blocked 집합에서 제거 + unblock action."""
+        mac = mac.lower() if mac else None
+        dp = self.datapaths.get(dpid)
+        t0 = time.time()
+        ok = False
+        err = None
+        if dp is None:
+            err = f"switch dpid={dpid} 미연결"
+        else:
+            try:
+                self._delete_drop(dp, mac=mac, port=port)
+                # 관련 키 제거
+                drop = set()
+                for key in self._blocked:
+                    k_dpid, k_mac, k_port = key
+                    if k_dpid != dpid:
+                        continue
+                    if mac and k_mac == mac:
+                        drop.add(key)
+                    if port is not None and k_port == port and k_mac is None:
+                        drop.add(key)
+                    if mac and port is not None and key == (dpid, mac, port):
+                        drop.add(key)
+                self._blocked -= drop
+                ok = True
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+                self.logger.exception("unblock 실패")
+
+        install_ms = (time.time() - t0) * 1000.0
+        rsn = reason if ok else f"{reason} ({err})"
+        act = make_unblock_action(
+            mac=mac, port=port, reason=rsn, ok=ok, install_ms=install_ms)
+        self._write_action(act)
+        self.logger.info("unblock ok=%s mac=%s port=%s", ok, mac, port)
+        return act
+
+    def _delete_drop(self, dp, *, mac: str | None, port: int | None) -> None:
+        ofp, parser = dp.ofproto, dp.ofproto_parser
+        kw = {}
+        if mac:
+            kw["eth_src"] = mac
+        if port is not None and not mac:
+            kw["in_port"] = int(port)
+        if mac and port is not None:
+            kw["in_port"] = int(port)
+        if not kw:
+            return
+        match = parser.OFPMatch(**kw)
+        dp.send_msg(parser.OFPFlowMod(
+            datapath=dp, command=ofp.OFPFC_DELETE,
+            out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
+            match=match))
+
     # ── inbox tail ─────────────────────────────────────────────
 
     def _watch_inbox(self) -> None:
@@ -326,7 +384,12 @@ class L2Switch(app_manager.OSKenApp):
             try:
                 offset, recs = read_new_records(path, offset)
                 for rec in recs:
-                    if rec.get("type") == "alert":
+                    if rec.get("cmd") == "unblock":
+                        self.unblock(
+                            mac=rec.get("mac"),
+                            port=rec.get("port"),
+                            reason=rec.get("reason") or "admin unblock")
+                    elif rec.get("type") == "alert":
                         self.block_from_alert(rec)
             except FileNotFoundError:
                 path.touch(exist_ok=True)
