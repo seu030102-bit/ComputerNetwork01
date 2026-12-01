@@ -24,7 +24,9 @@ wsl --install -d Ubuntu-24.04    # 설치 후 재부팅, 사용자 생성
 이후 Ubuntu 터미널에서 (A, B 공통):
 ```bash
 sudo apt update
-sudo apt install -y git mininet openvswitch-switch python3-scapy python3-pip      dsniff hping3 nmap tcpdump iperf3 dnsmasq-base dnsutils wget
+sudo apt install -y git mininet openvswitch-switch python3-scapy python3-pip \
+  dsniff hping3 nmap tcpdump iperf3 dnsmasq-base dnsutils wget \
+  python3-os-ken python3-numpy python3-sklearn python3-joblib python3-matplotlib
 sudo systemctl enable --now openvswitch-switch   # WSL에서 systemd가 없으면: sudo service openvswitch-switch start
 
 git clone https://github.com/seu030102-bit/ComputerNetwork01.git
@@ -32,6 +34,8 @@ cd ComputerNetwork01          # 팀 저장소는 project/ 폴더 없이 루트�
 sudo python3 env/selfcheck.py                    # 환경 점검 (전부 [OK]여야 함)
 ```
 - Mininet은 Linux 전용입니다. root 권한이 필요합니다(`sudo`).
+- 마지막 줄 패키지: `python3-os-ken`(SDN 차단), `numpy`·`sklearn`·`joblib`(AI 모델),
+  `matplotlib`(평가 그래프). 대시보드는 별도 venv를 씁니다(`dashboard/README.md`).
 - `selfcheck.py`가 확인하는 것: 필수 프로그램, scapy, ping, DNS, **DHCP 서버 OFFER**.
   `[FAIL]`이 나오면 그 줄의 안내대로 패키지를 설치하세요.
 - Windows 드라이브(`/mnt/c/...`)에 저장소를 두면 느립니다. 가능하면 `~/` 아래에 clone 하세요.
@@ -75,9 +79,34 @@ sudo ./run_demo.sh arp_spoof --controller=remote  # OS-Ken 자동 기동 후 실
 sudo ./run_demo.sh mac_flood --no-model --quiet   # AI 추론 생략, 진행 메시지 생략
 
 sudo ./integration_test.sh                      # 빠른 확인(arp_spoof, arp_spoof_slow)
-sudo ./integration_test.sh --all                 # 전체 10개 시나리오
+sudo ./integration_test.sh --all                 # 기본 시나리오 12개 전부
 sudo ./integration_test.sh port_scan syn_flood   # 지정한 시나리오만
+
+# 실시간 시연 (12주차 완료 기준): 실험 중 캡처 → 규칙 경보 → SDN 차단
+sudo ./run_demo.sh arp_spoof --live --controller=remote
+sudo ./run_demo.sh syn_flood --live                # 차단 없이 실시간 경보만
 ```
+
+- `--live`는 `capture/live.py`(P2)를 먼저 띄워 `alerts_rule.jsonl`을 실험 중에 씁니다.
+  대시보드를 켜 두면 경보가 바로 보입니다. `--controller=remote`를 함께 주면 컨트롤러가
+  실제로 남긴 차단 기록이 `actions.jsonl`이 되고, offline action은 만들지 않습니다.
+- 로그는 `data/demo_logs/`(`live.log`, `osken.log`)에 남습니다.
+
+## 반복 수집 (w13)
+
+반복 실행과 긴 정상 실험은 `capture/collect.py`(P2)를 씁니다.
+
+```bash
+sudo python3 capture/collect.py --repeat 10 --normal-min 60 \
+  --scenarios arp_spoof mac_flood dhcp_starve dhcp_rogue port_scan syn_flood \
+    arp_spoof_slow mac_flood_slow dhcp_starve_slow port_scan_slow syn_flood_slow \
+    mixed_attack mixed_arp_spoof mixed_syn_flood \
+  --outdir data/w13_runs                          # 실험 146개, 약 4시간
+```
+
+정상 트래픽 시드는 실행마다 새로 뽑아 `meta.json`의 `notes`에 `seed=N`으로 남깁니다.
+같은 트래픽 선택을 다시 만들려면 `sudo python3 env/run.py <시나리오> --seed N`
+(패킷 시각까지 같아지지는 않습니다).
 
 - `run_demo.sh`는 `model/rf.joblib`·`eval/report.py`가 있으면 자동으로 쓰고, 없으면 건너뜁니다
   (P3/P5 모듈이 아직 머지되지 않아도 그대로 동작).
@@ -93,6 +122,7 @@ sudo ./integration_test.sh port_scan syn_flood   # 지정한 시나리오만
 | `scenarios.py` | 시나리오 정의(공격자, 대상, 속도, 회피 여부 → label에 반영) |
 | `run.py` | 실험 실행기: 망 구성(DNS·DHCP 서버 포함) → meta.json → 캡처 → 정상 트래픽 → 공격 → labels.jsonl |
 | `selfcheck.py` | 환경 점검(프로그램, ping, DNS, DHCP). 새로 세팅한 뒤 한 번 실행 |
+| `rehearsal.py` | 데모 리허설(w14): 발표 장면을 실제 실행해 탐지·차단 여부를 표로 판정 (`docs/demo.md`) |
 | `traffic/normal.py` | 정상 트래픽(ping, web, DNS, video-UDP, file-TCP) |
 | `attacks/arp_spoof.py` | ARP 스푸핑 (w07) |
 | `attacks/mac_flood.py` | MAC 플러딩 (w07) |
@@ -153,8 +183,8 @@ sudo ./integration_test.sh port_scan syn_flood   # 지정한 시나리오만
   규칙탐지→평가→형식검사) 끝까지 확인. `model/rf.joblib`·`eval/report.py`가 없을 때
   건너뛰는 분기도 확인.
 - ✅ `integration_test.sh`: `mac_flood`+`arp_spoof_slow` 2개 시나리오로 통과 2/실패 0 확인.
-- SDN 차단(P4)·대시보드 실시간 연결(P5)은 아직 main에 없어 `run_demo.sh`가 직접 확인하지
-  못함. 두 모듈이 올라오면 `--controller=remote` 경로와 대시보드 안내를 그대로 이어 쓸 수 있음.
+- 2026-11-23 당시에는 SDN 차단·대시보드 실시간 연결이 없었음. 2026-12-01에
+  `run_demo.sh --live --controller=remote`로 `arp_spoof` 실시간 차단을 확인.
 
 ## 알려진 한계 (다음 주 보완)
 
@@ -162,7 +192,6 @@ sudo ./integration_test.sh port_scan syn_flood   # 지정한 시나리오만
 - **MAC 플러딩 실제 전송 속도는 설정값보다 낮음**(scapy 파이썬 루프 한계, ~수백 pps).
   CAM 테이블을 실제로 넘치게 하려면 `tcpreplay`/`sendpfast`로 교체 가능하나,
   *탐지*에는 "짧은 시간 내 다수의 새 MAC"만으로 충분함.
-- 아직 P2(캡처→특징)·P4(규칙) 모듈과 연결 전. pcap은 만들어지므로 오프라인 입력으로 바로 쓸 수 있음.
 
 ## 시나리오 변형 (VARIANTS, 29개)
 
