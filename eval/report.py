@@ -60,7 +60,7 @@ def _load_raw(run_dir: Path) -> dict:
     """
     labels = _ev._load(run_dir, "labels.jsonl")
     alerts: list = []
-    for name in ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl"):
+    for name in ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl", "alerts_hybrid.jsonl"):
         alerts += _ev._load(run_dir, name)
     meta_f = run_dir / "meta.json"
     meta = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}

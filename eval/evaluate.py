@@ -8,7 +8,8 @@ docs/data-format.md 4장 정의대로 성능표를 자동 계산합니다.
     python3 eval/evaluate.py --all --out eval/results/summary.md
 
 여러 탐지기(규칙/AI/혼합)의 경보 파일을 모두 읽어 detector별로 나눠 집계합니다:
-  alerts.jsonl, alerts_rule.jsonl, alerts_ai.jsonl (있는 것만)
+  alerts.jsonl, alerts_rule.jsonl, alerts_ai.jsonl, alerts_hybrid.jsonl (있는 것만)
+  (alerts_hybrid.jsonl 은 eval/hybrid.py 가 규칙+AI로 만듦)
 
 지표(4장):
   - 맞은 경보(TP): attack이 같고 ts가 [start, end+GRACE]인 label이 있는 경보
@@ -66,11 +67,15 @@ def evaluate_run(run_dir: Path) -> dict:
     actions = _load(run_dir, "actions.jsonl")
     feats = _load(run_dir, "features_1s.jsonl") + _load(run_dir, "features_5s.jsonl")
     alerts = []
-    for name in ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl"):
+    for name in ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl", "alerts_hybrid.jsonl"):
         alerts += _load(run_dir, name)
 
     # detector 집합 (경보가 없으면 'rule'로 가정해 표에 한 줄은 나오게)
-    detectors = sorted({a.get("detector", "rule") for a in alerts}) or ["rule"]
+    # 경보 파일이 있는 탐지기는 경보가 0개여도 표에 나오게(정상 실험의 오탐 0을 보이기 위해)
+    file_det = {"alerts_rule.jsonl": "rule", "alerts_ai.jsonl": "ai",
+                "alerts_hybrid.jsonl": "hybrid"}
+    present = {d for f, d in file_det.items() if (run_dir / f).exists()}
+    detectors = sorted({a.get("detector", "rule") for a in alerts} | present) or ["rule"]
 
     # 정상 창 수(오탐률 분모): 공격 밖에 있는 feature 창
     normal_wins = [f for f in feats if _in_attack(f["ts"], labels) is None]
