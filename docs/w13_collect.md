@@ -56,6 +56,11 @@ python3 eval/report.py data/w13_runs/*/ --week w13_collect
 
 발표용 장면(`--set show`) 4개는 모두 통과. 대시보드 화면 표시는 확인하지 않음.
 
+PR #15까지 머지된 `main`(c0a8cbe) 위에서 같은 장면을 한 번 더 실행해도 판정이 같았음
+(show 4/4, 전체 6/8). 반복 경보 억제로 차단에 성공한 장면의 경보는 1개이고, 탐지/차단(초)은
+arp_spoof 1.60/1.71, dhcp_rogue 1.03/1.11, syn_flood 4.46/4.50, port_scan 1.52/1.59.
+장면당 1회라 위 표와의 차이는 의미를 두지 않음.
+
 ## 팀 확인 사항
 
 - **P2·P4 — 가짜 MAC 공격 차단**: `capture/features.py`는 입력 포트를 출발지 MAC으로 찾으므로
