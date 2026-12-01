@@ -123,6 +123,7 @@ def _normal_once(run_dir: Path, seconds: float) -> None:
     net.start()
     procs, cap = [], None
     start = time.time()
+    seed = envrun.new_seed()
     try:
         envrun.configure_network(net, procs)
         net.waitConnected(timeout=15)
@@ -134,12 +135,13 @@ def _normal_once(run_dir: Path, seconds: float) -> None:
         for i, h in enumerate(by_role("client")):
             procs.append(net.get(h.name).popen(
                 f"{envrun._child_env()}python3 -m env.traffic.normal --role client "
-                f"--duration {seconds} --http-port {envrun.HTTP_PORT} --seed {100 + i}",
+                f"--duration {seconds} --http-port {envrun.HTTP_PORT} "
+                f"--seed {envrun.client_seed(seed, i)}",
                 shell=True))
         print(f"[collect] 정상 트래픽 {seconds / 60:.1f}분 수집 중 …", flush=True)
         time.sleep(seconds)
         (run_dir / "labels.jsonl").write_text("", encoding="utf-8")  # 공격 없음
-        envrun.write_meta(run_dir, scn, start, time.time())
+        envrun.write_meta(run_dir, scn, start, time.time(), seed)
     finally:
         envrun.stop_capture(cap)
         for p in procs:
