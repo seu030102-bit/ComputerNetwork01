@@ -48,6 +48,25 @@ class TestCombine(unittest.TestCase):
         hy = hybrid.combine(rule, ai, "and")
         self.assertEqual(hy[0]["attacker"]["mac"], ATK["mac"])
 
+    def test_and_rejects_different_attackers(self):
+        other = endpoint("00:00:00:00:00:02", "10.0.0.2", "s1", 2)
+        hy = hybrid.combine([alert("rule", 1, T + 3)], [alert("ai", 1, T + 4, atk=other)], "and")
+        self.assertEqual(hy, [])
+
+    def test_and_picks_partner_with_same_attacker(self):
+        other = endpoint("00:00:00:00:00:02", "10.0.0.2", "s1", 2)
+        ai = [alert("ai", 1, T + 2, atk=other), alert("ai", 2, T + 4)]
+        hy = hybrid.combine([alert("rule", 1, T + 3)], ai, "and")
+        self.assertEqual(hy[0]["evidence"]["confirmed_by"], "ai-000002")
+
+    def test_and_keeps_two_confirmed_attackers(self):
+        other = endpoint("00:00:00:00:00:02", "10.0.0.2", "s1", 2)
+        rule = [alert("rule", 1, T + 3), alert("rule", 2, T + 4, atk=other)]
+        ai = [alert("ai", 1, T + 3.5), alert("ai", 2, T + 4.5, atk=other)]
+        hy = hybrid.combine(rule, ai, "and")
+        self.assertEqual([h["attacker"]["mac"] for h in hy], [ATK["mac"], other["mac"]])
+        self.assertEqual([h["alert_id"] for h in hy], ["hybrid-000001", "hybrid-000002"])
+
     def test_bad_mode(self):
         with self.assertRaises(ValueError):
             hybrid.combine([], [], "vote")
@@ -72,6 +91,17 @@ class TestThreeWayEvaluate(unittest.TestCase):
             self.assertEqual(set(r["per_det"]), {"rule", "ai", "hybrid"})
             self.assertAlmostEqual(r["per_det"]["rule"]["det_time"], 4.0)
             self.assertAlmostEqual(r["per_det"]["hybrid"]["det_time"], 2.0)
+
+    def test_missing_detector_skips_and_removes_stale_output(self):
+        for present in ("alerts_rule.jsonl", "alerts_ai.jsonl"):
+            for mode in ("or", "and"):
+                with tempfile.TemporaryDirectory() as t:
+                    d = Path(t)
+                    with open(d / present, "w", encoding="utf-8") as fh:
+                        write(fh, alert("rule" if "rule" in present else "ai", 1, T + 4))
+                    (d / hybrid.OUT).write_text("", encoding="utf-8")
+                    self.assertIsNone(hybrid.run(d, mode))
+                    self.assertFalse((d / hybrid.OUT).exists())
 
     def test_empty_detector_file_still_listed(self):
         with tempfile.TemporaryDirectory() as t:

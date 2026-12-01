@@ -86,7 +86,9 @@ python3 eval/report.py data/runs/*/ --week w11 --out eval/results/w11
 | 옵션 | 판정 |
 |---|---|
 | `--mode or` (기본) | 규칙이나 AI 중 하나라도 경보 → 경보 (탐지율·속도 우선) |
-| `--mode and` | 같은 공격을 5초 안에 둘 다 냈을 때만 경보 (오탐 억제 우선) |
+| `--mode and` | 같은 공격을 5초 안에 둘 다 냈고 공격자가 같거나 한쪽이 미지정일 때만 경보 (오탐 억제 우선) |
+
+규칙·AI 경보 파일이 둘 다 있는 실험만 혼합 경보를 만들고, 아니면 경고 후 건너뜁니다.
 
 ```bash
 python3 eval/hybrid.py --all                 # 또는 실험 폴더 지정
