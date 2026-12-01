@@ -5,6 +5,8 @@
 - 공격 시나리오 14종 × 10회 = 140개 + 정상 6개(총 60.3분) = **146개 실험**
 - 라벨 검증(`capture/verify.py`): **실패 0개**, 경고 31개 실험
 - 실험마다 정상 트래픽 시드가 다름(146개 모두 서로 다름, `meta.json`의 `notes`)
+- 수집·리허설 코드 기준: `main` 7c09bc0(PR #12까지) + 이 브랜치. PR #15의 특징 계산은
+  기존 데이터에서 바이트 단위로 같다고 적혀 있음
 - 실행: `capture/collect.py`. 메모리 부족으로 두 번 중단되어 남은 분량만 이어서 수집했고,
   중간에 끊긴 실험 폴더 2개는 데이터에서 뺌
 - 공유 파일: `datasets/w13_lab.tar.gz` (meta, labels, features, 규칙 경보. pcap 제외)
@@ -60,6 +62,7 @@ python3 eval/report.py data/w13_runs/*/ --week w13_collect
   meta에 없는 MAC은 `sw`·`port`가 비고, `sdn/policy.py`는 MAC과 port가 모두 없으면 차단하지 않음.
   단위 테스트는 port를 직접 넣어 통과함. 방법 후보: 스위치 포트별 캡처, 또는 컨트롤러의
   packet-in에서 포트를 확인.
+  PR #15에서 P2도 같은 현상(`mac_flood`)을 확인했고 스위치 포트(s1-ethN)별 캡처를 제안함.
 - **P2·P3 — 라벨 구간**: `port_scan_slow` 10개는 공격 흔적이 라벨 시작보다 약 30초 늦게 시작하고
   약 15초 일찍 끝남(흔적 없는 공격 창이 생김). `arp_spoof_slow`·`mixed_arp_spoof`도 흔적이
   라벨 끝보다 몇 초 일찍 끝남.

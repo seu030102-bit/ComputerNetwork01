@@ -51,7 +51,8 @@ sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장�
 ### 장면에서 말할 때 주의
 
 - 차단은 **경보가 난 뒤**에 설치되는 사후 차단입니다. 그 전에 지나간 패킷은 막지 못합니다.
-- 미러 포트는 drop 전 패킷을 복사하므로 차단 뒤에도 같은 경보가 다시 날 수 있습니다.
+- 차단된 대상의 반복 경보는 `live.py`가 억제하고 `alerts_suppressed.jsonl`에만 남깁니다
+  (`run_demo.sh --live --controller=remote`). 대시보드에는 경보가 한 번 보이는 것이 정상입니다.
 - 가짜 MAC을 쓰는 `mac_flood`·`dhcp_starve`는 **탐지만 되고 차단되지 않습니다**
   (2026-12-01 리허설에서 확인). 미러 캡처는 입력 포트를 알 수 없어 포트를 출발지 MAC으로
   찾는데(`capture/features.py`), 가짜 MAC은 표에 없어 경보의 `port`가 비어 있습니다.
