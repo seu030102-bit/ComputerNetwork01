@@ -2,6 +2,12 @@
 
 `data/`는 용량 때문에 저장소에 올리지 않으므로, 팀원이 쓸 데이터를 여기에 압축해 둡니다.
 
+## w13_lab.tar.gz (13주차, 2026-12-01 수집)
+
+- 공격 시나리오 14종(회피 8종 포함) × 10회 + 정상 60분 = 실험 146개. 라벨 검증 실패 0개([w13_verify.md](w13_verify.md))
+- meta, labels, features, 규칙 경보만 담음(pcap 제외). 요약과 주의점은 [`docs/w13_collect.md`](../docs/w13_collect.md)
+- 풀면 `data/w13_runs/<run_id>/`: `tar xzf datasets/w13_lab.tar.gz`
+
 ## lab-v1_public.tar.gz (14주차, 공개용 · pcap 포함)
 
 w11_lab 21개 실험을 **개인정보를 뺀 pcap까지 포함해** 묶은 공개본입니다(6.0MB, 원본 pcap 421MB).
