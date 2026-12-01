@@ -116,7 +116,8 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `extra` | 객체 | 모델 전용 특징 (예: Kitsune AfterImage 값) |
 
 **IP-MAC 대응표:** `arp_ip_conflicts`는 P2가 실험 동안 유지하는 대응표를 기준으로 셉니다.
-처음 본 (IP, MAC) 쌍을 등록하고, DHCP ACK를 보면 그 값으로 갱신합니다.
+처음 본 (IP, MAC) 쌍을 등록하고, DHCP ACK를 보면 `yiaddr` → 클라이언트 MAC(`chaddr`)으로 갱신합니다.
+정상 DHCP 서버(`meta.json`의 `dhcp_servers`)가 보낸 ACK만 믿습니다.
 사전 차단(P4)도 같은 원리로 동작하므로, 대응표 규칙은 P2와 P4가 같이 정합니다.
 
 ### 2.3 `feat_seg`: 구간별 특징 (P2)
@@ -132,7 +133,7 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `src_macs` | 정수 | 서로 다른 출발지 MAC 수 |
 | `new_src_macs` | 정수 | 이번 실험에서 처음 본 출발지 MAC 수 |
 | `dhcp_discover` | 정수 | DHCP DISCOVER 수 |
-| `dhcp_chaddrs` | 정수 | DISCOVER/REQUEST 안의 서로 다른 클라이언트 MAC(chaddr) 수 |
+| `dhcp_chaddrs` | 정수 | DISCOVER 안의 서로 다른 클라이언트 MAC(chaddr) 수 |
 | `dhcp_offer` | 정수 | DHCP OFFER 수 |
 | `dhcp_servers` | 정수 | OFFER를 보낸 서로 다른 MAC 수 |
 | `arp_rep` | 정수 | ARP 응답 수 |
@@ -171,6 +172,23 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `ok` | 참/거짓 | 설치 성공 여부 |
 | `install_ms` | 실수 | 명령을 보낸 뒤 설치가 끝날 때까지 걸린 시간 |
 
+### 2.6 실시간 경보 부가 파일 (P2, 13·14주차)
+
+**이미 차단된 대상** (`capture/live.py --actions`, `capture/blocked.py`): SDN `actions.jsonl`의 block/pre_drop이
+아직 유효한 대상이면 같은 (공격자, 공격)의 반복 경보는 `alerts_rule.jsonl`·SDN inbox로 보내지 않고
+`alerts_suppressed.jsonl`에 `alert` 형식 그대로 남깁니다(`evidence.suppressed_by` = 사유).
+탐지보다 차단이 먼저였다면 첫 경보 1개는 `alerts_rule.jsonl`에 쓰고 `evidence.already_blocked`를 붙이며, inbox로는 보내지 않습니다.
+
+**경보 앞뒤 패킷** (`capture/clip.py`, `live.py --clip`): `alert_pcaps/<alert_id>.pcap`과 목록 `alert_pcaps/index.jsonl`.
+index는 기록 종류(`type`)가 아닌 단순 목록이라 `records.py check` 대상이 아닙니다.
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `alert_id`, `attack`, `detector`, `alert_ts` | | 원래 경보의 값 |
+| `file` | 문자열 | 실험 폴더 기준 경로 (`alert_pcaps/rule-000001.pcap`) |
+| `start_ts`, `end_ts` | 실수 | 잘라낸 구간 = [`feature_ts` − `win` − 앞 초, 경보 `ts` + 뒤 초] (기본 5초, 5초) |
+| `packets`, `bytes` | 정수 | 들어 있는 패킷 수, 바이트 수 |
+
 ---
 
 ## 3. 실험 1회분 폴더 구조
@@ -185,6 +203,10 @@ data/runs/<run_id>/            run_id = YYYYMMDD-HHMMSS-<시나리오>  예: 202
 ├── features_1s.jsonl          P2 (feat_host, feat_seg)
 ├── features_5s.jsonl          P2
 ├── alerts.jsonl               P3, P4 (탐지기마다 따로 쓰면 alerts_rule.jsonl, alerts_ai.jsonl)
+├── alerts_suppressed.jsonl    P2 live: 이미 차단된 대상이라 내보내지 않은 반복 경보 (2.6)
+├── alert_pcaps/               P2 ☆ 경보 앞뒤 패킷 (2.6)
+│   ├── index.jsonl
+│   └── <alert_id>.pcap
 └── actions.jsonl              P4
 ```
 
@@ -244,6 +266,9 @@ data/runs/<run_id>/            run_id = YYYYMMDD-HHMMSS-<시나리오>  예: 202
 
 - 실험은 Mininet 가상 MAC(`00:00:00:00:00:0X`)만 씁니다.
 - 실제 PC에서 캡처한 파일은 올리기 전에 MAC과 IP를 익명화합니다. 기록 파일과 pcap은 같은 대응표로 바꿉니다.
+- 실험망 캡처도 앱 페이로드에 실험 PC 정보(웹서버 폴더 목록, 프로그램 버전)가 들어가므로, 공개본은
+  `capture/publish.py`로 만듭니다: TCP/UDP 페이로드를 같은 길이의 0으로(DNS·DHCP 제외), 실험망 밖 IPv4는
+  192.0.2.0/24로, 텍스트의 홈 경로·사용자·PC 이름은 가림. 공개본으로 다시 뽑은 특징은 원본과 같습니다.
 
 ## 변경 이력
 
@@ -251,3 +276,4 @@ data/runs/<run_id>/            run_id = YYYYMMDD-HHMMSS-<시나리오>  예: 202
 |---|---|---|
 | v1 | 2026-11-13 | 최초 작성 |
 | v1 | 2026-11-13 | 검사 강화: 모르는 필드 거부, `_ts` 필드 시각 검사, MAC 형식 엄격화, BOM 허용 (형식 자체는 그대로) |
+| v1 | 2026-12-01 | P2: 대응표 DHCP ACK 규칙 명확화(chaddr, 정상 서버만), `dhcp_chaddrs` 설명을 코드에 맞춤, 2.6 실시간 경보 부가 파일, 6절 공개본 (기록 형식은 그대로) |

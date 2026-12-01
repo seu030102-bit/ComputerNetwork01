@@ -22,6 +22,12 @@
                    <실험 폴더>/alerts_rule.jsonl 에 경보 추가 (대시보드가 바로 읽음)
   --inbox FILE     경보를 SDN 컨트롤러 inbox에도 추가 (공격자 자동 차단)
   --lag SEC        창이 끝난 뒤 늦게 오는 패킷을 기다리는 시간 (기본 0.3초)
+  --actions FILE   SDN actions.jsonl. 이미 block/pre_drop 된 대상(만료·unblock 전)의
+                   반복 경보는 내지 않고 alerts_suppressed.jsonl 에만 남김 (13주차, capture/blocked.py).
+                   탐지 전에 이미 막혔으면 첫 경보 1개만 기록(evidence.already_blocked, SDN엔 안 보냄).
+                   --inbox를 주면 기본값은 inbox와 같은 폴더의 actions.jsonl. 끄려면 --no-suppress
+  --clip           ☆ 경보마다 앞뒤 패킷을 <실험 폴더>/alert_pcaps/<alert_id>.pcap 으로 저장
+                   (14주차, capture/clip.py). --pre / --post 초 (기본 5 / 5)
 
 다른 탐지기(P3 AI 등)는 capture/follow.py 로 특징 파일을 실시간으로 읽으면 됩니다.
 특징 기록의 extra.lag_ms = 창이 끝난 뒤 기록이 파일에 쓰이기까지 걸린 시간(ms).
@@ -32,6 +38,8 @@ from __future__ import annotations
 import argparse
 import os
 import signal
+import socket
+import struct
 import sys
 import threading
 import time
@@ -40,12 +48,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from capture.features import WINDOWS, FeatureAggregator, hosts_from_env  # noqa: E402
+from capture.blocked import BlockState  # noqa: E402
+from capture.clip import AlertClipper  # noqa: E402
+from capture.features import (WINDOWS, FeatureAggregator, hosts_from_env,  # noqa: E402
+                              legit_dhcp_from_env)
 from common.records import write  # noqa: E402
 
 RCVBUF = 64 * 1024 * 1024   # 캡처 소켓 수신 버퍼 64MB
 SO_RCVBUFFORCE = 33         # root면 rmem_max 제한을 넘어 버퍼 설정 가능 (Linux)
 SOL_PACKET, PACKET_STATISTICS = 263, 6
+SO_TIMESTAMPNS = 35         # 커널 수신 시각(ns)을 보조 데이터로 받음
+ETH_P_ALL = 0x0003
+MAX_FRAME = 262144          # tcpdump 기본 snaplen과 같게 (GRO로 합쳐진 큰 프레임 포함)
 
 
 def iface_exists(iface: str) -> bool:
@@ -79,7 +93,8 @@ def newest_run_dir(runs_dir: Path, since: float, timeout: float = 15.0) -> Path 
 class RuleBridge:
     """특징 기록을 받는 즉시 P4 규칙 탐지기 함수로 판정해 경보를 씀."""
 
-    def __init__(self, run_dir: Path, inbox: Path | None):
+    def __init__(self, run_dir: Path, inbox: Path | None,
+                 blocked: BlockState | None = None, clipper: AlertClipper | None = None):
         from env.hosts import by_role
         from rules.detect import Deduper, _host_alert, _seg_alert
         self._host, self._seg = _host_alert, _seg_alert
@@ -91,6 +106,11 @@ class RuleBridge:
             inbox.parent.mkdir(parents=True, exist_ok=True)
             self.inbox = open(inbox, "a", encoding="utf-8")
         self.count = 0
+        self.blocked, self.clipper = blocked, clipper
+        self.suppressed = 0
+        self.emitted: set[tuple] = set()    # 경보를 이미 낸 (공격자 MAC|포트, 공격)
+        self.sup_path = run_dir / "alerts_suppressed.jsonl"
+        self.sup_out = None
 
     def feed(self, rec: dict) -> None:
         if rec["type"] == "feat_host":
@@ -100,23 +120,49 @@ class RuleBridge:
         if not alert:
             return
         alert["ts"] = time.time()       # 실시간: 경보 시각 = 판정을 마친 시각 (data-format 2.4)
+        atk = alert.get("attacker") or {}
+        key = (atk.get("mac") or atk.get("port"), alert["attack"])
+        to_sdn = True
+        if self.blocked is not None:
+            self.blocked.poll()
+            why = self.blocked.why_suppressed(alert, alert["ts"])
+            if why and key in self.emitted:
+                # 이미 막힌 대상의 반복 경보 → 대시보드·SDN에 다시 보내지 않음
+                if self.sup_out is None:
+                    self.sup_out = open(self.sup_path, "a", encoding="utf-8")
+                write(self.sup_out, {**alert, "evidence": {**alert.get("evidence", {}),
+                                                           "suppressed_by": why}})
+                self.suppressed += 1
+                return
+            if why:
+                # 탐지보다 차단(예: pre_drop)이 먼저였던 경우: 공격 사실은 대시보드·평가에
+                # 남겨야 하므로 첫 경보만 기록하고, 이미 막혔으니 SDN으로는 안 보냄
+                alert["evidence"] = {**alert.get("evidence", {}), "already_blocked": why}
+                to_sdn = False
+        self.emitted.add(key)
         write(self.out, alert)
-        if self.inbox is not None:
+        if self.inbox is not None and to_sdn:
             write(self.inbox, alert)
         self.count += 1
+        if self.clipper is not None:
+            self.clipper.on_alert(alert)
         print(f"[live] 🚨 경보 {alert['attack']}: {alert['summary']} "
               f"(창 끝 후 {(alert['ts'] - rec['ts']) * 1000:.0f}ms)", flush=True)
 
     def close(self) -> None:
         self.out.close()
+        if self.sup_out is not None:
+            self.sup_out.close()
         if self.inbox is not None:
             self.inbox.close()
 
 
 class LiveCapture:
-    def __init__(self, iface: str, run_dir: Path, lag: float, bridge: RuleBridge | None):
+    def __init__(self, iface: str, run_dir: Path, lag: float, bridge: RuleBridge | None,
+                 clipper: AlertClipper | None = None):
         mac2port, mac2ip = hosts_from_env()
-        self.agg = FeatureAggregator(mac2port, mac2ip)
+        self.agg = FeatureAggregator(mac2port, mac2ip, legit_dhcp=legit_dhcp_from_env())
+        self.clipper = clipper
         self.iface, self.run_dir, self.lag, self.bridge = iface, run_dir, lag, bridge
         self.lock = threading.Lock()
         self.files = {w: open(run_dir / f"features_{w}s.jsonl", "w", encoding="utf-8")
@@ -124,9 +170,19 @@ class LiveCapture:
         self.records = 0
         self.lags: list[float] = []
 
-    def on_packet(self, pkt) -> None:
+    def on_packet(self, ts: float, data: bytes) -> None:
         with self.lock:
-            self.agg.add(pkt)
+            self.agg.add_raw(ts, data)
+            if self.clipper is not None:
+                self.clipper.add(ts, data)
+
+    def write_clips(self, force: bool = False) -> None:
+        if self.clipper is None:
+            return
+        with self.lock:
+            ready = self.clipper.due(time.time(), force=force)
+        for line in self.clipper.write(ready):      # 파일 쓰기는 락 밖에서
+            print(f"[live] 📦 {line['file']} (패킷 {line['packets']})", flush=True)
 
     def emit(self, upto_ts: float | None) -> None:
         with self.lock:
@@ -144,27 +200,45 @@ class LiveCapture:
                 if self.bridge is not None:
                     self.bridge.feed(rec)
 
-    def _open_socket(self):
-        """수신 버퍼를 크게 잡은 캡처 소켓. 순간적으로 몰리는 패킷을 커널이 버리지 않게."""
-        import logging
-        import socket
+    def _open_socket(self) -> socket.socket:
+        """AF_PACKET 원시 소켓 (scapy 스니퍼 대신, 13주차).
 
-        from scapy.all import conf
-        logging.getLogger("scapy.runtime").setLevel(logging.ERROR)  # 종료 시 'Network is down' 경고 숨김
-        sock = conf.L2listen(iface=self.iface)
+        - 수신 버퍼 64MB: 순간적으로 몰리는 패킷을 커널이 버리지 않게
+        - SO_TIMESTAMPNS: 패킷 시각 = 커널이 받은 시각 (처리가 밀려도 창 배정이 정확)
+        """
+        sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        sock.bind((self.iface, 0))
         try:
-            sock.ins.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, RCVBUF)
+            sock.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, RCVBUF)
         except OSError:
-            sock.ins.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RCVBUF)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RCVBUF)
+        sock.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
+        sock.settimeout(0.2)
         self.sock = sock
         return sock
 
+    def _reader(self, stop: threading.Event) -> None:
+        """소켓 → on_packet. 인터페이스가 사라지면(OSError) 끝."""
+        sock, anc = self.sock, socket.CMSG_SPACE(16)
+        while not stop.is_set():
+            try:
+                data, ancdata, _flags, _addr = sock.recvmsg(MAX_FRAME, anc)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            ts = None
+            for level, typ, cdata in ancdata:
+                if level == socket.SOL_SOCKET and typ == SO_TIMESTAMPNS and len(cdata) >= 16:
+                    sec, nsec = struct.unpack("qq", cdata[:16])
+                    ts = (sec * 1_000_000_000 + nsec) / 1_000_000_000
+            self.on_packet(time.time() if ts is None else ts, data)
+
     def kernel_stats(self) -> tuple[int, int] | None:
         """(커널이 넘겨준 패킷, 버퍼가 차서 버린 패킷) — 마지막 조회 이후 누적."""
-        import struct
         try:
-            raw = self.sock.ins.getsockopt(SOL_PACKET, PACKET_STATISTICS, 8)
-        except Exception:
+            raw = self.sock.getsockopt(SOL_PACKET, PACKET_STATISTICS, 8)
+        except OSError:
             return None
         got, drops = struct.unpack("II", raw)
         self.k_packets += got
@@ -172,17 +246,18 @@ class LiveCapture:
         return self.k_packets, self.k_drops
 
     def run(self, stop: threading.Event, stop_when_iface_gone: bool) -> None:
-        from scapy.all import AsyncSniffer
         self.k_packets = self.k_drops = 0
-        sniffer = AsyncSniffer(opened_socket=self._open_socket(), prn=self.on_packet,
-                               store=False)
-        sniffer.start()
+        self._open_socket()
+        rstop = threading.Event()
+        reader = threading.Thread(target=self._reader, args=(rstop,), daemon=True)
+        reader.start()
         print(f"[live] 캡처 시작: {self.iface} → {self.run_dir}", flush=True)
         last_stat = time.time()
         try:
             while not stop.is_set():
                 stop.wait(0.1)
                 self.emit(time.time() - self.lag)
+                self.write_clips()
                 self.kernel_stats()
                 if stop_when_iface_gone and not iface_exists(self.iface):
                     print(f"[live] {self.iface} 사라짐 → 실험 종료로 보고 마무리", flush=True)
@@ -192,11 +267,12 @@ class LiveCapture:
                     print(f"[live] 패킷 {self.agg.packets} · 특징 {self.records}줄"
                           + (f" · 경보 {self.bridge.count}" if self.bridge else ""), flush=True)
         finally:
-            try:
-                sniffer.stop()
-            except Exception:   # 인터페이스가 먼저 사라지면 stop()이 실패할 수 있음
-                pass
+            self.kernel_stats()
+            rstop.set()
+            reader.join(2)
+            self.sock.close()
             self.emit(None)     # 남은 창 전부
+            self.write_clips(force=True)
             for fh in self.files.values():
                 fh.close()
 
@@ -234,9 +310,20 @@ def main() -> int:
     p.add_argument("--rules", action="store_true", help="P4 규칙으로 실시간 판정")
     p.add_argument("--inbox", default=None, help="경보를 SDN inbox에도 추가")
     p.add_argument("--lag", type=float, default=0.3)
+    p.add_argument("--actions", default=None,
+                   help="SDN actions.jsonl (이미 막힌 대상 경보 억제). 기본: --inbox 옆 actions.jsonl")
+    p.add_argument("--no-suppress", action="store_true", help="차단된 대상 경보 억제 끄기")
+    p.add_argument("--clip", action="store_true", help="☆ 경보 앞뒤 패킷 pcap 저장")
+    p.add_argument("--pre", type=float, default=5.0, help="--clip: 경보 근거 창 앞 몇 초")
+    p.add_argument("--post", type=float, default=5.0, help="--clip: 경보 뒤 몇 초")
     a = p.parse_args()
     if a.inbox and not a.rules:
         p.error("--inbox 는 --rules 와 함께 쓰세요")
+    if (a.actions or a.clip) and not a.rules:
+        p.error("--actions / --clip 은 --rules 와 함께 쓰세요")
+    actions = a.actions or (str(Path(a.inbox).parent / "actions.jsonl") if a.inbox else None)
+    if a.no_suppress:
+        actions = None
     if os.geteuid() != 0:
         sys.exit("root 권한이 필요합니다: sudo PYTHONPATH=$PWD python3 capture/live.py ...")
 
@@ -255,17 +342,31 @@ def main() -> int:
         run_dir = Path(a.run_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
 
-    bridge = RuleBridge(run_dir, Path(a.inbox) if a.inbox else None) if a.rules else None
-    cap = LiveCapture(a.iface, run_dir, a.lag, bridge)
+    blocked = BlockState(Path(actions), since=started) if actions else None
+    clipper = AlertClipper(run_dir, pre=a.pre, post=a.post) if a.clip else None
+    bridge = (RuleBridge(run_dir, Path(a.inbox) if a.inbox else None, blocked, clipper)
+              if a.rules else None)
+    if blocked is not None:
+        print(f"[live] 차단된 대상 경보 억제: {actions}", flush=True)
+    cap = LiveCapture(a.iface, run_dir, a.lag, bridge, clipper)
     try:
         cap.run(stop, stop_when_iface_gone=True)
     finally:
         if bridge is not None:
             bridge.close()
         _give_back_to_user([run_dir / f"features_{w}s.jsonl" for w in WINDOWS]
-                           + [run_dir / "alerts_rule.jsonl"]
+                           + [run_dir / "alerts_rule.jsonl", run_dir / "alerts_suppressed.jsonl"]
+                           + ([run_dir / "alert_pcaps"] + list((run_dir / "alert_pcaps").glob("*"))
+                              if clipper else [])
                            + ([Path(a.inbox)] if a.inbox else []))
-    print(f"[live] 끝: {cap.summary()}" + (f", 경보 {bridge.count}개" if bridge else ""))
+    tail = ""
+    if bridge:
+        tail += f", 경보 {bridge.count}개"
+        if blocked is not None:
+            tail += f" (이미 차단돼 억제 {bridge.suppressed}개)"
+        if clipper is not None:
+            tail += f", 경보 pcap {len(clipper.written)}개"
+    print(f"[live] 끝: {cap.summary()}{tail}")
     return 0
 
 
