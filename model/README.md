@@ -221,7 +221,7 @@ python3 model/live_infer.py --run-dir data/runs/<run_id> --replay
   제외 후 오탐 0개.
 - arp_spoof의 흔적은 위조 **응답**(`arp_rep`, `arp_grat`)만 봅니다(13주차에 `arp_req`를 뺌).
   요청까지 흔적으로 보면 `mixed_arp_spoof` 공격자의 평범한 ARP 요청 창도 공격으로 배워서, 정상 호스트의
-  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐했습니다(13주차 A 조건 틀린 경보 60 → 27개).
+  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐했습니다(13주차 A 조건 정상 구간 오탐 60 → 27개).
 
 가짜 MAC 행에서 나온 경보는 공격자를 `mac: null`(미지정)으로 적습니다. 가짜 MAC을 공격자로
 적으면 `eval`이 '공격자 오지정'(FP)으로 셉니다. 규칙 탐지기와 같은 방식입니다.

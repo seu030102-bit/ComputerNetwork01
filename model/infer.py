@@ -50,6 +50,13 @@ class AiDetector:
         self._explainer = None
         self.explain = True        # 경보마다 SHAP 근거를 붙임 (shap 없으면 자동으로 끔)
 
+    def warm_up(self) -> None:
+        """첫 판정·첫 경보가 느리지 않게 모델과 SHAP 계산기를 미리 준비 (실시간용)."""
+        x = [0.0] * len(self.feats)
+        self.proba([x])
+        if self.explain and self.classes:
+            self.shap_top(x, self.classes[0])
+
     def shap_top(self, x: list[float], cls: str, k: int = 4) -> tuple[list[dict], float] | None:
         """이 판정(cls)을 밀어 올린 특징 상위 k개 (TreeSHAP). (근거, 계산 ms) 또는 None."""
         if not self.explain:

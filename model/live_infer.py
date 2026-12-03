@@ -247,7 +247,7 @@ def main() -> int:
     if a.no_suppress or a.replay:
         actions = None
     det = AiDetector(Path(a.model), a.threshold, known_hosts(run_dir), single_thread=True)
-    det.proba([[0.0] * len(det.feats)])    # 첫 호출 준비(지연 측정에서 첫 판정이 튀지 않게)
+    det.warm_up()    # 모델·SHAP 계산기 미리 준비 (첫 판정·첫 경보가 튀지 않게)
     live = LiveAi(run_dir, det, Path(a.inbox) if a.inbox else None,
                   Path(actions) if actions else None, since=started, replay=a.replay)
     print(f"[ai-live] {'재생' if a.replay else '실시간'} 판정 시작: {run_dir} "
