@@ -47,6 +47,32 @@ class AiDetector:
         self.known = known
         self.last: dict[tuple, float] = {}
         self.seq = 0
+        self._explainer = None
+        self.explain = True        # 경보마다 SHAP 근거를 붙임 (shap 없으면 자동으로 끔)
+
+    def shap_top(self, x: list[float], cls: str, k: int = 4) -> tuple[list[dict], float] | None:
+        """이 판정(cls)을 밀어 올린 특징 상위 k개 (TreeSHAP). (근거, 계산 ms) 또는 None."""
+        if not self.explain:
+            return None
+        t0 = time.perf_counter()
+        try:
+            if self._explainer is None:
+                import shap
+                self._explainer = shap.TreeExplainer(self.clf)
+            import numpy as np
+            sv = self._explainer.shap_values(np.array([x], dtype=float))
+        except ImportError:
+            self.explain = False
+            print("[infer] shap 없음 → 경보 근거는 특징값 상위로 대신합니다 (pip install shap)",
+                  file=sys.stderr)
+            return None
+        ci = self.classes.index(cls)
+        # shap 버전에 따라 [클래스][행][특징] 리스트 또는 (행, 특징, 클래스) 배열
+        vals = sv[ci][0] if isinstance(sv, list) else sv[0, :, ci]
+        top = sorted(zip(self.feats, x, vals), key=lambda t: -t[2])[:k]
+        out = [{"feature": f, "value": float(v), "shap": round(float(s), 4)}
+               for f, v, s in top if s > 0]
+        return out, (time.perf_counter() - t0) * 1000
 
     def vector(self, rec: dict) -> list[float]:
         return [float(rec.get(k, 0) or 0) for k in self.feats]
@@ -71,15 +97,25 @@ class AiDetector:
             return None
         self.last[key] = rec["ts"]
         self.seq += 1
-        top = sorted(zip(self.feats, x), key=lambda t: -t[1])[:4]
+        evidence = {"proba": round(best_p, 4)}
+        why = self.shap_top(x, best)
+        if why is not None:
+            # data-format 2.4: AI 경보 근거 = 상위 SHAP 특징 (이 공격 확률을 올린 정도)
+            evidence.update(method="shap", top_features=why[0], explain_ms=round(why[1], 3))
+            reason = ", ".join(f"{t['feature']}={t['value']:g}" for t in why[0][:2])
+        else:
+            top = sorted(zip(self.feats, x), key=lambda t: -t[1])[:4]
+            evidence.update(method="value", top_features=[
+                {"feature": f, "value": float(v)} for f, v in top])
+            reason = ""
         return make("alert", ts=alert_ts, alert_id=f"ai-{self.seq:06d}",
                     detector="ai", source="rf-v1", attack=best,
                     score=round(best_p, 4), attacker=host, victim=None,
                     feature_ts=rec["ts"], win=rec["win"],
                     summary=f"AI: {host['mac'] or '가짜 MAC'}의 트래픽이 "
-                            f"{best}와 유사 ({best_p:.0%})",
-                    evidence={"proba": round(best_p, 4),
-                              "top_features": [(k, float(v)) for k, v in top]})
+                            f"{best}와 유사 ({best_p:.0%})"
+                            + (f" — 근거 {reason}" if reason else ""),
+                    evidence=evidence)
 
     def judge(self, rec: dict) -> tuple[dict | None, float]:
         """실시간용: 기록 한 줄을 바로 판정. (경보 또는 None, 판정에 걸린 ms)."""
@@ -98,30 +134,37 @@ def known_from_run(run_dir: Path) -> set[str] | None:
     return None
 
 
-def infer(run_dir: Path, threshold: float, model_path: Path) -> None:
+def infer_run(run_dir: Path, det: AiDetector) -> int:
+    """실험 하나 → alerts_ai.jsonl. 같은 det를 여러 실험에 다시 쓸 수 있게 상태를 초기화."""
     recs = []
     for w in (1, 5):
         f = run_dir / f"features_{w}s.jsonl"
         if f.exists():
             recs += [r for r in read(f) if r.get("type") == "feat_host"]
     recs.sort(key=lambda r: r["ts"])
-    if not recs:
-        sys.exit(f"feat_host 기록 없음: {run_dir}")
-
-    det = AiDetector(model_path, threshold, known_from_run(run_dir))
-    X = [det.vector(r) for r in recs]
-    proba = det.proba(X)            # 오프라인은 한 번에 판정(빠름)
-
+    det.known = known_from_run(run_dir)
+    det.last.clear()
+    det.seq = 0
     n = 0
     out = run_dir / "alerts_ai.jsonl"
     with open(out, "w", encoding="utf-8") as fh:
-        for r, pr, x in zip(recs, proba, X):
-            # 캡처 파일 재생: 경보 시각 = 근거 창의 시각 (data-format 1장)
-            alert = det.decide(r, pr, x, alert_ts=r["ts"])
-            if alert:
-                write(fh, alert)
-                n += 1
-    print(f"[infer] {out.name}: 경보 {n}개 (임계치 {threshold})")
+        if recs:
+            X = [det.vector(r) for r in recs]
+            proba = det.proba(X)            # 오프라인은 한 번에 판정(빠름)
+            for r, pr, x in zip(recs, proba, X):
+                # 캡처 파일 재생: 경보 시각 = 근거 창의 시각 (data-format 1장)
+                alert = det.decide(r, pr, x, alert_ts=r["ts"])
+                if alert:
+                    write(fh, alert)
+                    n += 1
+    return n
+
+
+def infer(run_dir: Path, threshold: float, model_path: Path) -> None:
+    if not any((run_dir / f"features_{w}s.jsonl").exists() for w in (1, 5)):
+        sys.exit(f"feat_host 기록 없음: {run_dir}")
+    n = infer_run(run_dir, AiDetector(model_path, threshold))
+    print(f"[infer] alerts_ai.jsonl: 경보 {n}개 (임계치 {threshold})")
 
 
 def main() -> None:

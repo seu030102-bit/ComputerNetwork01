@@ -81,6 +81,22 @@ class TestLiveAi(unittest.TestCase):
         lines = (self.run / "alerts_ai.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 1)
 
+    def test_shap_evidence(self):
+        try:
+            import shap  # noqa: F401
+        except ImportError:
+            self.skipTest("shap 없음")
+        live = self.live()
+        a = live.feed(feat(ATK, T + 2, arp_ip_conflicts=1, arp_rep=3))
+        ev = a["evidence"]
+        self.assertEqual(ev["method"], "shap")
+        top = [t["feature"] for t in ev["top_features"]]
+        self.assertTrue({"arp_ip_conflicts", "arp_rep"} & set(top), top)
+        self.assertTrue(all(t["shap"] > 0 for t in ev["top_features"]))
+        self.assertIn("근거", a["summary"])
+        t = live.close()
+        self.assertEqual(t["explain_ms"]["n"], 1)
+
     def test_fake_mac_unattributed_and_dedup(self):
         live = self.live()
         a = live.feed(feat(FAKE, T + 1, pkts=1, bytes=60))

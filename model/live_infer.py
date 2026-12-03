@@ -30,6 +30,7 @@ AiDetector 입니다. 판정 1회 소요 시간과 경보 지연을 재서 ai_ti
 
 측정값 (ai_timing.json, 끝날 때 요약 출력)
   decision_ms     판정 1회(특징 → 확률) 시간. 기록 한 줄마다 잼
+  explain_ms      경보 하나의 SHAP 근거 계산 시간 (경보가 날 때만, 13주차)
   alert_delay_ms  창이 끝난 시각(기록의 ts) → AI 경보를 쓴 시각. 캡처 지연 + 판정 시간
   feature_lag_ms  창이 끝난 시각 → 특징이 파일에 쓰인 시각 (live.py가 extra.lag_ms에 기록)
 """
@@ -108,6 +109,7 @@ class LiveAi:
         self.decision_ms: list[float] = []
         self.alert_delay_ms: list[float] = []
         self.feature_lag_ms: list[float] = []
+        self.explain_ms: list[float] = []
 
     def feed(self, rec: dict) -> dict | None:
         if rec.get("type") != "feat_host":
@@ -125,6 +127,8 @@ class LiveAi:
         else:
             self.alert_delay_ms.append((alert["ts"] - rec["ts"]) * 1000)
         alert["evidence"]["decision_ms"] = round(ms, 3)
+        if "explain_ms" in alert["evidence"]:
+            self.explain_ms.append(alert["evidence"]["explain_ms"])
         atk = alert.get("attacker") or {}
         key = (atk.get("mac") or atk.get("port"), alert["attack"])
         to_sdn = True
@@ -158,6 +162,7 @@ class LiveAi:
                 "suppressed": self.suppressed,
                 "threshold": self.det.threshold,
                 "decision_ms": stats(self.decision_ms),
+                "explain_ms": stats(self.explain_ms),
                 "alert_delay_ms": stats(self.alert_delay_ms),
                 "feature_lag_ms": stats(self.feature_lag_ms)}
 

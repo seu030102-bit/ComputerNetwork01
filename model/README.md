@@ -7,9 +7,18 @@
 ## 사용
 
 ```bash
+pip install scikit-learn joblib numpy shap             # shap: 경보 근거(SHAP), 13주차
 tar xzf datasets/w11_lab.tar.gz                        # 11주차 실험망 데이터 → data/runs/
+tar xzf datasets/w13_lab.tar.gz                        # 13주차 반복 데이터 → data/w13_runs/
 
-# 학습 (기본: 실험 단위 분할, 경계 창·흔적 없는 공격 창 제외)
+# 13주차: 반복 데이터로 학습·평가, 규칙 vs AI 시나리오별 비교 (아래 "13주차" 절)
+python3 model/train.py --all --runs-dir data/w13_runs --test-last 3 --tag w13
+python3 model/train.py --all --runs-dir data/w13_runs --test-last 3 \
+    --test-run _slow --test-run mixed_ --tag w13_unseen
+python3 model/compare.py --metrics model/metrics_w13_unseen.json --model model/rf_w13_unseen.joblib \
+    --runs-dir data/w13_runs --out model/results/w13_compare_unseen.md
+
+# 11주차 데이터 (기본: 실험 단위 분할, 경계 창·흔적 없는 공격 창 제외)
 python3 model/train.py --all --exclude-run kitsune --tag lab     # 실험망만
 python3 model/train.py --all --test-run kitsune --tag lab2kit    # 실험망 학습 → Kitsune 평가
 python3 model/train.py --all --tag labkit                        # 실험망+Kitsune 학습
@@ -27,6 +36,8 @@ python3 eval/evaluate.py data/runs/<run_id> ...
 | 옵션 | 뜻 |
 |---|---|
 | `--split run` (기본) | 시나리오마다 마지막 실험을 test로. 같은 실험의 인접 창이 train/test에 섞이면 점수가 부풀려짐 |
+| `--test-last N` | `--split run`에서 시나리오마다 마지막 N개 실험을 test로 (기본 1, 13주차는 3) |
+| `--runs-dir DIR` | `--all`이 볼 폴더 (기본 `data/runs`, 13주차는 `data/w13_runs`) |
 | `--split random` | 예전 방식(행 단위 랜덤 분할). 비교용 |
 | `--test-run TEXT` | 실험 이름이나 출처(`lab`/`kitsune`)에 TEXT가 있으면 test로 |
 | `--exclude-run TEXT` | 같은 조건으로 아예 뺌 |
@@ -34,7 +45,95 @@ python3 eval/evaluate.py data/runs/<run_id> ...
 | `--keep-no-evidence` | 흔적 없는 공격 창도 넣음 |
 | `--tag NAME` | 결과를 `rf_NAME.joblib`, `metrics_NAME.json`으로 저장 |
 
-test에 실험망과 Kitsune가 함께 있으면 출처별 성능표도 따로 출력합니다.
+test에 실험망과 Kitsune가 함께 있으면 출처별 성능표도 따로 출력하고, 시나리오가 여럿이면
+시나리오별 탐지(공격 행)·오탐(정상 행)도 출력합니다(`metrics_*.json`의 `by_scenario`).
+
+## 13주차: 반복 데이터 학습, ★ 회피 공격 비교, SHAP 설명
+
+P1이 수집한 `datasets/w13_lab.tar.gz`(공격 시나리오 14종 × 10회 + 정상 60분, 실험 146개,
+약 9만 행)로 학습·평가했습니다. 회피 공격 8종(`*_slow`, `mixed_*`)이 들어 있어 프로젝트 핵심
+질문("규칙이 놓치는 회피 공격을 AI가 잡는가")을 처음으로 확인할 수 있습니다.
+비교는 `model/compare.py`가 P5의 `eval/evaluate.py` 채점 기준(`evaluate_run`)을 그대로 써서
+규칙(`alerts_rule.jsonl`, P1이 데이터와 함께 공유)과 AI를 같은 실험에서 나란히 셉니다.
+
+두 가지 조건으로 학습했습니다.
+
+| 조건 | 학습 | 평가 | 뜻 |
+|---|---|---|---|
+| **B (공정 비교)** `w13_unseen` | 일반 공격 6종·정상의 앞 7회 | 일반 공격·정상의 뒤 3회 + **회피 8종 10회 전부** | 규칙처럼 회피 공격을 **본 적 없는** AI |
+| A `w13` | 14종·정상 모두 앞 7회 | 모두 뒤 3회 | 회피 공격도 학습한 AI |
+
+### B: 회피 공격을 학습에 안 쓴 AI vs 규칙 (`results/w13_compare_unseen.md`)
+
+| 시나리오 | 규칙 탐지 | AI 탐지 | 규칙 탐지시간 | AI 탐지시간 | AI 틀린 경보 |
+|---|---|---|---|---|---|
+| 일반 6종 (각 3회) | 18/18 | 18/18 | 0.87~1.71초 | 0.87~1.58초 | 3 |
+| 정상 (3회, 30분) | – | – | – | – | 0 |
+| arp_spoof_slow | 10/10 | 10/10 | 1.23 | 1.23 | 2 |
+| **dhcp_starve_slow** | **0/10** | **10/10** | – | 1.21 | 36 |
+| **mac_flood_slow** | **0/10** | **10/10** | – | 1.32 | 0 |
+| mixed_arp_spoof | 10/10 | 10/10 | 1.15 | 6.25 | 4 |
+| mixed_attack (스캔+정상) | 0/10 | 0/10 | – | – | 0 |
+| mixed_syn_flood | 10/10 | 6/10 | 5.22 | 16.91 | 0 |
+| port_scan_slow | 0/10 | 0/10 | – | – | 0 |
+| syn_flood_slow | 10/10 | 10/10 | 6.60 | **3.40** | 0 |
+| **합계** | **58/98** | **74/98** | | | **45 (정상 구간 0)** |
+
+- **AI만 잡은 회피 공격: 느린 DHCP 고갈, 느린 MAC 플러딩 (20개 실험).** 규칙은 "초당 개수"
+  임계치 아래로 속도를 낮추면 못 잡지만, AI는 개수가 아니라 창 하나의 모양(작은 패킷, 목적지 IP 없음,
+  DHCP DISCOVER)으로 판정해서 잡습니다(아래 SHAP).
+- **둘 다 못 잡은 것: 느린 포트 스캔, 스캔+정상 혼합 (20개).** 창 하나에 SYN·목적지 포트가 몇 개뿐이라
+  정상과 구분되지 않습니다. port_scan의 SHAP 기여도도 다른 공격의 1/3 수준으로 약합니다.
+- **AI가 더 느리거나 놓친 것: 정상 트래픽에 섞은 ARP 스푸핑·SYN flood.** 규칙은 ARP 충돌·SYN
+  개수 하나만 보면 되지만, AI는 섞인 정상 트래픽 때문에 창 전체의 모양이 정상에 가까워집니다.
+- **AI 틀린 경보 36개는 전부 정상 DHCP 서버(`…:fd`)를 dhcp_rogue로 본 것**입니다. 느린 DHCP 고갈에
+  서버가 OFFER로 계속 답하는 창이 가짜 서버처럼 보입니다. 특징에 "등록된 DHCP 서버인지"가 없어서
+  생기는 문제로, 규칙은 서버 목록을 써서 피합니다(아래 "팀원 공유 사항" P2). 공격 구간 안의 경보라
+  `eval`의 "정상구간오탐"에는 잡히지 않습니다.
+- 정상 구간 오탐은 규칙·AI 모두 0입니다.
+
+### A: 회피 공격도 학습한 AI (`results/w13_compare_seen.md`)
+
+| | 규칙 | AI |
+|---|---|---|
+| 탐지 (평가 42개 실험) | 30/42 | **42/42** (회피 8종 24개 실험 모두) |
+| 틀린 경보 (정상 구간) | 0 (0) | 72 (27) |
+
+- 회피 공격을 몇 번 보여 주면 느린 포트 스캔·스캔 혼합까지 다 잡지만, 정상 구간 오탐이 27개로
+  늘어납니다(정상 30분에 8개). 느린 공격의 창이 정상과 비슷해서, 이를 공격으로 배우면 비슷한 정상 창도
+  공격으로 봅니다. **회피 공격을 학습에 넣는 것은 탐지율과 오탐의 교환**이며, 14주차 임계치·혼합 기준
+  조정의 핵심 재료입니다.
+- 행 단위로는 정상 19,746행 중 67행(0.34%)이 공격으로 판정됩니다(`metrics_w13.json`).
+
+### SHAP 설명 (경보 근거)
+
+`infer.py`·`live_infer.py`의 AI 경보는 이제 `evidence.top_features`에 **이 공격 확률을 올린 특징
+상위 4개(TreeSHAP)**를 담습니다(`evidence.method = "shap"`). data-format 2.4의 "AI: 상위 SHAP 특징"과
+같습니다. 경보 요약에도 상위 2개가 붙습니다(예: `… dhcp_starve와 유사 (100%) — 근거 dhcp_discover=3, bytes=858`).
+shap이 없으면 예전처럼 특징값 상위로 대신합니다.
+
+```json
+"evidence": {"proba": 1.0, "method": "shap", "explain_ms": 11.9,
+  "top_features": [{"feature": "dhcp_discover", "value": 3.0, "shap": 0.469}, …]}
+```
+
+공격별로 판정을 주도한 특징 (B 모델, 평가 행 표본의 평균 |SHAP|):
+
+| 공격 | 상위 특징 |
+|---|---|
+| arp_spoof | `arp_ip_conflicts` 0.17, `arp_rep_unsolicited` 0.15, `arp_ip_claims` 0.03 |
+| dhcp_rogue | `dhcp_offer` 0.36, `bytes` 0.08 |
+| dhcp_starve | `dhcp_discover` 0.46, `bytes` 0.07 |
+| mac_flood | `bytes` 0.20, `top_dst_share` 0.15, `dst_ips` 0.11 (작은 패킷, IP 목적지 없음) |
+| syn_flood | `tcp_syn` 0.12, `pkts` 0.03 |
+| port_scan | `dst_ports` 0.05, `tcp_rst_in` 0.04, `tcp_syn` 0.04 (모두 약함) |
+
+- arp_spoof·dhcp·syn은 **규칙과 같은 신호**를 씁니다. 그래서 일반 공격은 규칙으로 충분합니다.
+- mac_flood는 "작은 패킷 하나 + IP 목적지 없음"이라는 **모양**으로 판정합니다. 그래서 속도를 낮춘
+  플러딩도 잡지만, Kitsune 실제 망에서 조용한 호스트(1초에 62바이트 1개)를 mac_flood로 오탐한 이유도
+  이것입니다(위 "Kitsune" 절).
+- SHAP 계산은 경보가 날 때만 합니다. 경보 하나당 중앙값 12ms(최대 92ms, 경보 536개)라 판정 속도에는
+  영향이 없고, 실시간에서는 `ai_timing.json`의 `explain_ms`로 따로 잽니다.
 
 ## 실시간 추론 (12주차, `live_infer.py`)
 
@@ -120,6 +219,9 @@ python3 model/live_infer.py --run-dir data/runs/<run_id> --replay
   모든 호스트가 보내는 배경 패킷(1초에 3개, 210바이트)뿐이었고, `class_weight="balanced"`
   때문에 이 3행이 같은 모양의 정상 148행을 이겨 **정상 실험에서 오탐 15개**를 냈습니다.
   제외 후 오탐 0개.
+- arp_spoof의 흔적은 위조 **응답**(`arp_rep`, `arp_grat`)만 봅니다(13주차에 `arp_req`를 뺌).
+  요청까지 흔적으로 보면 `mixed_arp_spoof` 공격자의 평범한 ARP 요청 창도 공격으로 배워서, 정상 호스트의
+  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐했습니다(13주차 A 조건 틀린 경보 60 → 27개).
 
 가짜 MAC 행에서 나온 경보는 공격자를 `mac: null`(미지정)으로 적습니다. 가짜 MAC을 공격자로
 적으면 `eval`이 '공격자 오지정'(FP)으로 셉니다. 규칙 탐지기와 같은 방식입니다.
@@ -183,24 +285,24 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
 
 | Kitsune | 우리 실험 | 내용 | 행(공격) |
 |---|---|---|---|
-| ARP MitM | `20170809-…-arp_spoof` | 공격자 `00:0c:29:6a:6c:64`, IP 사칭 ARP 응답 46개, 450초 | 4,735 (115) |
+| ARP MitM | `20170809-…-arp_spoof` | 공격자 `00:0c:29:6a:6c:64`, IP 사칭 ARP 응답 46개, 450초 | 4,735 (92) |
 | OS Scan | `20170807-…-port_scan` | 같은 공격자가 게이트웨이 포트 65,535개를 24.5초에 스캔 + OS 탐지 프로브 0.7초 | 11,359 (32) |
 | SYN DoS | `20170225-…-normal` | **공격 SYN이 캡처에 없음**(피해자 SYN-ACK만 있음) → 공격 전 51분을 정상 데이터로 | 19,774 (0) |
 
 실험망으로만 학습한 모델로 Kitsune 3개 실험만 평가(`--test-run kitsune --tag lab2kit`,
 `metrics_lab2kit.json`의 `report_by_source.kitsune`):
 
-**혼동행렬** (Kitsune 35,819행, 학습한 7개 클래스 중 나온 것만)
+**혼동행렬** (Kitsune 35,796행, 학습한 7개 클래스 중 나온 것만)
 
 | 정답 \ 예측 | arp_spoof | mac_flood | normal | port_scan |
 |---|---|---|---|---|
-| arp_spoof | **54** | 0 | 61 | 0 |
+| arp_spoof | **54** | 0 | 38 | 0 |
 | normal | 0 | 66 | **35,606** | 0 |
 | port_scan | 0 | 0 | 2 | **30** |
 
 | 클래스 | 평가 행 | 탐지율 | 정밀도 |
 |---|---|---|---|
-| arp_spoof | 115 | **0.470** (54/115) | 1.000 |
+| arp_spoof | 92 | **0.587** (54/92) | 1.000 |
 | port_scan | 32 | **0.938** (30/32) | 1.000 |
 | normal | 35,672 | – | 0.998 |
 
@@ -215,6 +317,9 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
 
 - ARP 재현율이 낮은 이유: 실험망 공격은 ARP 응답을 계속 보내지만 Kitsune 공격자는 46번
   간헐적으로 보냈습니다. 실험망에서 배운 "응답 양" 기준이 맞지 않습니다.
+- 13주차에 ARP 스푸핑의 '흔적'에서 ARP 요청을 뺐습니다(아래 "라벨링"). 그래서 공격자의 정찰 단계
+  (ARP 요청만 보낸 창) 23행이 평가에서 빠져 arp_spoof 평가 행이 115 → 92, 재현율이 0.47 → 0.59가
+  됐습니다. 실험망 모델(`rf_lab`)과 경보 단위 결과는 그대로입니다.
 - 실제 망 오탐 25개는 전부 **mac_flood**, 한 호스트(`00:0c:29:da:09:84`, 1초에 62바이트
   패킷 1개)에서 나왔습니다(확률 0.57). 실험망의 가짜 MAC 행도 "MAC 하나가 작은 패킷 1개"라
   호스트 특징만으로는 구분되지 않습니다. 규칙은 구간 단위(`feat_seg`의 새 MAC 수)로 봐서 오탐이
@@ -244,20 +349,31 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
 
 ### P2 (capture/)
 
-- **Kitsune pcap은 패킷당 200바이트만 저장**되어 있어 `extract.py`의 `len(pkt)`로 센 `bytes`가
-  작습니다. `pkt.wirelen`을 쓰면 해결됩니다(실험망 캡처는 값이 같음). 아래 "한계" 참고.
+- **Kitsune pcap은 패킷당 200바이트만 저장**되어 있어 저장된 길이로 센 `bytes`가 작습니다.
+  13~14주차의 새 파서(`fastparse.py`)도 `p.size = len(data)`(저장된 길이)라 그대로입니다.
+  pcap 레코드의 원래 길이(orig_len)를 쓰면 해결됩니다(실험망 캡처는 값이 같음). 아래 "한계" 참고.
+- **새 `extract.py`(`pcapio.read_pcap`)는 pcapng를 못 읽습니다.** Kitsune pcap은 pcapng라
+  아래 "Kitsune 데이터 다시 만들기"에 `editcap -F pcap` 변환 단계를 넣었습니다.
+- **특징에 "등록된 DHCP 서버인지"가 없습니다.** 13주차 느린 DHCP 고갈(`dhcp_starve_slow`)에서
+  정상 DHCP 서버(`…:fd`)가 OFFER로 계속 답하는 창을 AI가 dhcp_rogue로 36번 판정했습니다.
+  규칙은 서버 목록(`legit_dhcp`)을 써서 피합니다. `feat_host`에 예를 들어
+  `dhcp_offer_unregistered`(등록 안 된 서버의 OFFER 수)가 있으면 AI도 구분할 수 있습니다.
 - **`label.py` 규칙은 흔적 없는 공격 창도 공격으로 라벨합니다.** 공격 구간과 겹치기만 하면
   배경 패킷 3개(210바이트)만 있는 창도 dhcp_rogue·dhcp_starve가 됩니다(11주차 데이터 14행,
-  Kitsune ARP 46행). 이 행 때문에 AI가 정상 실험에서 오탐 15개를 냈습니다. P3는 라벨은 그대로 두고
+  Kitsune ARP 69행, 13주차 데이터 600행 — `port_scan_slow`는 라벨이 실제 스캔보다 약 30초 일찍
+  시작해 71행, `mixed_arp_spoof`는 공격자가 섞어 보낸 정상 트래픽 창 400여 행).
+  이 행 때문에 AI가 정상 실험에서 오탐 15개를 냈습니다. P3는 라벨은 그대로 두고
   학습에서만 뺍니다(`dataset.EVIDENCE`). `host_*.csv`를 쓰는 다른 사람도 주의하세요.
 - 예전 `model/dataset.py`는 자체 규칙이라 P2 CSV와 라벨이 달랐습니다(5초 창 port_scan 0개 등).
   지금은 `label.py`를 그대로 호출하므로 P2가 규칙을 고치면 자동으로 따라갑니다.
 
 ### P4 (rules/)
 
-- 11주차 test 실험 7개에 `rules/detect.py`를 돌렸을 때 **dhcp_starve, dhcp_rogue, syn_flood,
-  port_scan 실험에서 규칙 경보가 0개**였습니다(arp_spoof, mac_flood는 탐지). 11주차 규칙이
-  아직 반영 전인지 확인이 필요합니다.
+- (해결됨) 11월 23일에는 11주차 규칙이 main에 없어 dhcp_starve, dhcp_rogue, syn_flood,
+  port_scan 규칙 경보가 0개였습니다. 지금은 규칙 4종이 머지되어 13주차 데이터의 일반 공격 6종을
+  모두 탐지합니다(위 13주차 표).
+- 13주차 회피 공격 중 규칙이 놓친 4종 가운데 **느린 DHCP 고갈·느린 MAC 플러딩은 AI가 10/10 탐지**
+  했습니다. 혼합 판정(14주차)에서 이 두 공격은 AI 쪽 경보를 살리는 것이 좋습니다.
 - Kitsune ARP MitM에서 규칙은 마지막 사칭 시점(448.6초)에야 충돌을 잡았습니다. IP-MAC 대응표를
   처음 본 쌍으로 학습하는 방식이라 사칭이 간헐적이면 늦습니다.
 
@@ -268,6 +384,13 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
   `attacker.mac = null`(미지정)로 냅니다. 대시보드에서 AI 경보의 공격자가 비어 있을 수 있습니다.
 - 비교표에 Kitsune 실험을 넣을 때는 **실험망으로만 학습한 모델(`rf_lab.joblib`)**로 추론하세요.
   Kitsune를 학습에 넣은 모델로 Kitsune를 평가하면 점수가 의미 없습니다.
+- 13주차 비교표(2차본)는 `model/compare.py`로 만들 수 있습니다. 회피 공격 비교에는 회피 공격을
+  학습에 안 쓴 `rf_w13_unseen.joblib`(B 조건)을 쓰세요. 평가 실험 목록은 `metrics_w13_unseen.json`의
+  `test_runs`입니다.
+- `eval`의 "정상구간오탐"은 공격 구간 밖 경보만 셉니다. 공격 중에 다른 공격·다른 공격자로 판정한
+  경보(예: 느린 DHCP 고갈 중 정상 DHCP 서버를 dhcp_rogue로 본 AI 경보 36개)는 FP 열에만 잡힙니다.
+- AI 경보의 `evidence.top_features` 형식이 바뀌었습니다(13주차, SHAP):
+  `[{"feature", "value", "shap"}, …]`. 대시보드에서 근거를 보여 줄 때 쓰면 됩니다.
 
 ### Kitsune 데이터 다시 만들기
 
@@ -278,11 +401,19 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
 mkdir -p ~/kitsune_work && cd ~/kitsune_work
 unzip ARP_MitM_pcap.pcapng.zip; unzip OS_Scan_pcap.pcapng.zip; unzip SYN_DoS_pcap.pcap.zip
 editcap -r SYN_DoS_pcap.pcap syn_normal.pcap 1-2682349      # 공격 전 정상 구간만
+# 새 extract.py는 pcapng를 못 읽으므로 pcap으로 변환 (kitsune_import.py는 pcapng를 읽음)
+editcap -F pcap ARP_MitM_pcap.pcapng ARP_MitM_pcap_ext.pcap
+editcap -F pcap OS_Scan_pcap.pcapng  OS_Scan_pcap_ext.pcap
+editcap -F pcap syn_normal.pcap      syn_normal_ext.pcap
 cd ~/ComputerNetwork01 && export PYTHONPATH=$PWD
 python3 model/kitsune_import.py --kind arp_mitm       --pcap ~/kitsune_work/ARP_MitM_pcap.pcapng
 python3 model/kitsune_import.py --kind os_scan        --pcap ~/kitsune_work/OS_Scan_pcap.pcapng
 python3 model/kitsune_import.py --kind syn_dos_normal --pcap ~/kitsune_work/syn_normal.pcap
-# 출력된 폴더마다 (3개 동시에 돌려도 됨, 각 5~10분)
+# 각 실험 폴더의 capture.pcap 링크를 변환본으로 바꿈
+ln -sf ~/kitsune_work/ARP_MitM_pcap_ext.pcap data/runs/20170809-082447-arp_spoof/capture.pcap
+ln -sf ~/kitsune_work/OS_Scan_pcap_ext.pcap  data/runs/20170807-121712-port_scan/capture.pcap
+ln -sf ~/kitsune_work/syn_normal_ext.pcap    data/runs/20170225-082832-normal/capture.pcap
+# 출력된 폴더마다 (새 파서라 각 1분 안팎. 2026-12-03 크롭 20만 패킷으로 절차 확인, 1.9초)
 python3 capture/extract.py data/runs/<run_id>
 python3 common/records.py check data/runs/<run_id>
 ```
@@ -291,11 +422,15 @@ python3 common/records.py check data/runs/<run_id>
 
 ## 한계 / 다음 단계
 
-- **평가 표본이 작음**: 실험망 test는 시나리오당 실험 1개. port_scan 2행, dhcp_rogue 17행이라
-  1.00이라는 점수는 근거가 약합니다. Kitsune OS Scan(32행)이 port_scan을 보완하고,
-  P2도 추가 수집 예정(datasets/README).
+- **평가 표본**: 11주차는 시나리오당 test 실험 1개(port_scan 2행)라 근거가 약했고, 13주차 반복
+  데이터(시나리오당 test 3회, 회피는 10회)로 보완했습니다. 다만 13주차도 같은 토폴로지·같은 공격
+  설정·공격자는 항상 h4라서, 10회 모두 같은 결과를 다른 망에서의 근거로 쓸 수는 없습니다(P1 메모).
 - **같은 토폴로지**: 실험망 데이터는 한 토폴로지에서 생성해 실제보다 쉬움. Kitsune(실제 망)에서
-  ARP 재현율 0.47, 정상 51분 오탐 25개가 그 차이를 보여 줍니다.
+  ARP 재현율 0.59, 정상 51분 오탐 25개가 그 차이를 보여 줍니다.
+- **AI도 못 잡는 회피 공격**: 느린 포트 스캔·스캔+정상 혼합(13주차 B 0/20). 창 하나만 보는 특징으로는
+  한계라, 긴 시간창(예: 60초 동안의 목적지 포트 수) 특징이 필요합니다.
+- **회피 공격 학습 = 탐지율과 오탐의 교환**: 회피 공격까지 학습하면 42/42를 잡지만 정상 구간 오탐 27개
+  (13주차 A). 14주차 임계치·혼합 기준에서 정할 문제입니다.
 - **호스트 단위 플러딩 판정의 한계**: 조용한 호스트(작은 패킷 1개)를 mac_flood로 오판.
   플러딩류는 규칙(`feat_seg`)에 맡기거나, "처음 본 MAC" 같은 특징 추가(P2와 협의) 검토.
 - **syn_flood의 실제 망 데이터 없음**: Kitsune SYN DoS에는 공격 SYN이 캡처되지 않았습니다.
@@ -304,7 +439,8 @@ python3 common/records.py check data/runs/<run_id>
   `bytes`를 세므로 Kitsune 실험의 `bytes`(특징 중요도 4위, 0.11)는 실제보다 작습니다.
   패킷 수·ARP/SYN 개수 등 다른 특징은 영향 없습니다. 원래 길이 `pkt.wirelen`을 쓰면 해결되며
   (잘리지 않은 실험망 캡처는 값이 같음), P2와 협의 후 Kitsune 3개를 다시 추출해야 합니다.
-- **경보 근거**: `infer.py`의 `top_features`는 모델이 중요하게 본 특징이 아니라 값이 큰 특징.
-  13주차 SHAP 설명으로 바꿀 예정.
-- **회피 공격 비교**: 13주차. "일반 공격은 규칙으로 충분, AI의 가치는 회피 공격에서"라는 논점을
-  검증. Kitsune에서 AI가 규칙보다 400초 먼저 잡은 것이 첫 근거.
+- (13주차 완료) 경보 근거를 SHAP으로 교체, 회피 공격 비교 2차본. 결과: "일반 공격은 규칙과 AI가
+  같은 신호로 둘 다 잡고, AI의 가치는 속도를 낮춘 플러딩·고갈 같은 회피 공격에서 나온다." Kitsune
+  ARP MitM에서 AI가 규칙보다 400초 먼저 잡은 것도 같은 방향의 근거입니다.
+- **14주차**: 혼합 판정 기준(투표·가중치, `eval/hybrid.py`의 `combine()`)과 임계치 조정.
+  위 두 교환(실제 망 mac_flood 오탐 ↔ ARP 탐지 속도, 회피 학습 ↔ 정상 오탐)이 재료입니다.
