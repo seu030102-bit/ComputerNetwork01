@@ -11,7 +11,10 @@ from common.records import endpoint, make, now
 
 # OpenFlow 우선순위: table-miss=0, L2 학습=1, 차단은 그보다 높음
 DROP_PRIORITY = 100
+PRE_DROP_PRIORITY = 110  # 사전 차단(ARP)이 사후 차단보다 우선
 DEDUP_SEC = 10.0
+# 사후 차단 흐름 기본 수명(초). 0이면 영구. expires_ts = now + 이 값
+DEFAULT_BLOCK_TIMEOUT_SEC = 300.0
 
 # Mininet s1 → datapath id (LanTopo 기본)
 SW_TO_DPID = {"s1": 1}
@@ -100,6 +103,63 @@ def make_block_action(
     )
 
 
+def make_pre_drop_action(
+    *,
+    ip: str,
+    mac: str,
+    port: int | None,
+    bound_mac: str,
+    ok: bool = True,
+    install_ms: float = 0.0,
+    ts: float | None = None,
+) -> dict:
+    """대응표와 안 맞는 ARP를 버렸을 때 남기는 action(pre_drop)."""
+    reason = (
+        f"pre_drop ARP {ip} claimed by {mac}, binding has {bound_mac}"
+    )
+    return make(
+        "action",
+        ts=now() if ts is None else ts,
+        action="pre_drop",
+        target=endpoint(mac=mac, ip=ip, sw="s1", port=port),
+        alert_id=None,
+        reason=reason,
+        expires_ts=None,
+        ok=ok,
+        install_ms=float(install_ms),
+    )
+
+
+def make_unblock_action(
+    *,
+    mac: str | None,
+    port: int | None = None,
+    reason: str = "admin unblock",
+    ok: bool = True,
+    install_ms: float = 0.0,
+    ts: float | None = None,
+    alert_id: str | None = None,
+) -> dict:
+    """잘못 차단된 호스트 복구(☆ 차단 해제)."""
+    return make(
+        "action",
+        ts=now() if ts is None else ts,
+        action="unblock",
+        target=endpoint(mac=mac, ip=None, sw="s1", port=port),
+        alert_id=alert_id,
+        reason=reason,
+        expires_ts=None,
+        ok=ok,
+        install_ms=float(install_ms),
+    )
+
+
+def is_allowlisted(mac: str | None, allow: set[str]) -> bool:
+    if not mac or not allow:
+        return False
+    return mac.lower() in allow
+
+
 def dedup_key(spec: dict) -> tuple:
     return (spec.get("dpid"), spec.get("mac"), spec.get("port"), spec.get("match"))
 
@@ -111,8 +171,9 @@ class BlockDeduper:
         self.window = window
         self._last: dict[tuple, float] = {}
 
-    def allow(self, spec: dict, ts: float) -> bool:
-        key = dedup_key(spec)
+    def allow(self, key: tuple | dict, ts: float) -> bool:
+        if isinstance(key, dict):
+            key = dedup_key(key)
         prev = self._last.get(key)
         if prev is not None and ts - prev < self.window:
             return False
