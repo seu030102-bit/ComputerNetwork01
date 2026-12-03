@@ -36,13 +36,70 @@ python3 eval/evaluate.py data/runs/<run_id> ...
 
 test에 실험망과 Kitsune가 함께 있으면 출처별 성능표도 따로 출력합니다.
 
+## 실시간 추론 (12주차, `live_infer.py`)
+
+실시간 캡처(`capture/live.py`, P2)가 `features_1s/5s.jsonl` 끝에 한 줄씩 붙이는 특징을
+`capture/follow.py`로 따라 읽어, 들어오는 즉시 판정하고 `alerts_ai.jsonl`에 경보를 추가합니다.
+판정 코드는 오프라인 `infer.py`와 같은 `AiDetector`입니다. P2·P4 파일은 바꾸지 않았고 따로 띄웁니다.
+
+```bash
+python3 model/train.py --all --exclude-run kitsune          # model/rf.joblib (기본 모델)
+# 터미널 1: 실시간 캡처 + 규칙 (P2)
+sudo PYTHONPATH=$PWD python3 capture/live.py --auto --rules
+# 터미널 2: 실시간 AI. 실험 폴더를 root가 만들므로 sudo, sklearn이 있는 venv의 python
+sudo PYTHONPATH=$PWD ~/.venvs/cn/bin/python3 model/live_infer.py --auto
+# 터미널 3: 실험
+sudo python3 env/run.py arp_spoof
+
+# SDN 자동 차단까지: AI 경보도 컨트롤러 inbox로 (이미 막힌 대상의 반복 경보는 억제)
+sudo PYTHONPATH=$PWD ~/.venvs/cn/bin/python3 model/live_infer.py --auto --inbox data/sdn/inbox.jsonl
+
+# 이미 끝난 실험으로 판정 속도만 재기
+python3 model/live_infer.py --run-dir data/runs/<run_id> --replay
+```
+
+끝나면 `<실험 폴더>/ai_timing.json`에 측정값을 남깁니다. sudo로 실행해도 만든 파일은 원래
+사용자 소유로 돌려줍니다.
+
+| 측정값 | 뜻 |
+|---|---|
+| `decision_ms` | 판정 1회(특징 → 확률) 시간. 기록 한 줄마다 잼 |
+| `alert_delay_ms` | 창이 끝난 시각 → AI 경보를 쓴 시각 (캡처 대기 + 파일 확인 주기 + 판정) |
+| `feature_lag_ms` | 창이 끝난 시각 → 특징이 파일에 쓰인 시각 (`live.py`의 `extra.lag_ms`) |
+
+### 판정 1회 소요 시간 (2026-12-03, `rf.joblib`, 1스레드)
+
+| 측정 | 판정 수 | 판정 1회 중앙값 / 95% / 최대 |
+|---|---|---|
+| **실시간 Mininet arp_spoof** (`live.py` + `live_infer.py`) | 255 | **8.9 / 18.8 / 24.2 ms** |
+| 재생: 실험망 arp_spoof | 238 | 8.3 / 13.5 / 19.3 ms |
+| 재생: 실험망 정상 10분 | 2,586 | 8.1 / 12.6 / 34.7 ms |
+| 재생: Kitsune 실제 망 정상 51분 | 19,774 | 11.1 / 22.1 / 67.9 ms |
+
+실시간 Mininet arp_spoof 실험(1회) 결과:
+
+| | 규칙 (`live.py --rules`) | AI (`live_infer.py`) |
+|---|---|---|
+| 탐지 | 1/1, 경보 4개, 오탐 0 | 1/1, 경보 4개, 오탐 0 |
+| 탐지시간 (`eval`) | 1.88초 | 1.96초 |
+| 창 끝 → 경보 | 375ms | 중앙값 471ms, 최대 513ms |
+
+- 판정 자체는 10ms 안팎이라 1초 창 주기에 비해 무시할 만합니다. 창 끝→경보 지연의 대부분은
+  `live.py`가 늦은 패킷을 기다리는 0.3초(`--lag`)입니다.
+- AI가 규칙보다 약 0.1초 늦은 이유: 규칙은 `live.py` 안에서 바로 판정하고, AI는 별도 프로세스가
+  파일을 0.1초마다 확인하기 때문입니다.
+- 한 줄씩 판정할 때는 랜덤포레스트를 1스레드로 둡니다(병렬 분배 비용이 판정보다 큼).
+- 데모 스크립트(`run_demo.sh`, P1)는 아직 캡처가 끝난 뒤 `infer.py`를 돌립니다. 실시간 AI를
+  데모에 넣을지는 P1과 협의가 필요합니다.
+
 ## 구성
 
 | 파일 | 내용 |
 |---|---|
 | `dataset.py` | 실험 폴더들의 `feat_host`에 라벨을 붙여 (X, y) 생성 |
 | `train.py` | 랜덤포레스트 학습·평가(혼동행렬·특징중요도)·저장 |
-| `infer.py` | 학습된 모델로 경보 생성 |
+| `infer.py` | 학습된 모델로 경보 생성 (판정 코드 `AiDetector`) |
+| `live_infer.py` | 실시간 추론: 특징 파일을 따라 읽어 즉시 판정, 판정 시간 측정 |
 | `kitsune_import.py` | Kitsune ARP MitM pcap → 실험 폴더(meta.json, labels.jsonl) 변환 |
 
 ## 라벨링
