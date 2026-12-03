@@ -33,7 +33,10 @@ FEATURES = [
 # 공격 구간과 겹치기만 하고 흔적이 없는 창(예: 배경 패킷 3개만 있는 창)은 라벨 잡음이라
 # train.py가 기본으로 뺍니다. 라벨 자체는 P2 기준 그대로 둡니다.
 EVIDENCE = {
-    "arp_spoof": ("arp_rep", "arp_grat", "arp_req"),
+    # ARP 스푸핑의 흔적은 위조 '응답'. 요청(arp_req)은 정상 호스트도 늘 보내므로 넣지 않음
+    # (넣었더니 mixed_arp_spoof 공격자의 평범한 ARP 요청 창까지 공격으로 배워, 정상 호스트의
+    #  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐함. 13주차 데이터)
+    "arp_spoof": ("arp_rep", "arp_grat"),
     "dns_spoof": ("dns_resp",),
     "dhcp_rogue": ("dhcp_offer", "dhcp_ack"),
     "dhcp_starve": ("dhcp_discover",),
@@ -107,7 +110,7 @@ def build(run_dirs):
     return X, y, meta
 
 
-def all_runs() -> list:
-    base = ROOT / "data" / "runs"
+def all_runs(base: Path | None = None) -> list:
+    base = Path(base) if base else ROOT / "data" / "runs"
     return [d for d in sorted(base.glob("*/"))
             if (d / "features_1s.jsonl").exists() or (d / "features_5s.jsonl").exists()]

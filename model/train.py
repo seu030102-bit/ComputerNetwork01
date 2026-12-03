@@ -5,8 +5,14 @@
     python3 model/train.py --all --exclude-run kitsune            # 실험망만
     python3 model/train.py --all --test-run kitsune --tag lab2kit  # 실험망 학습 → Kitsune 평가
 
-분할(--split run, 기본): 시나리오마다 마지막 실험을 test로 씁니다. 같은 실험의
-인접 창이 train/test에 섞이면 점수가 부풀려지기 때문입니다(capture/README).
+    # 13주차 반복 데이터(시나리오당 10회): 마지막 3회를 test로
+    python3 model/train.py --all --runs-dir data/w13_runs --test-last 3 --tag w13
+    # 회피 공격을 학습에 전혀 안 쓰고 평가 (규칙과 같은 조건)
+    python3 model/train.py --all --runs-dir data/w13_runs --test-last 3 \
+        --test-run _slow --test-run mixed_ --tag w13_unseen
+
+분할(--split run, 기본): 시나리오마다 마지막 실험(--test-last N개)을 test로 씁니다.
+같은 실험의 인접 창이 train/test에 섞이면 점수가 부풀려지기 때문입니다(capture/README).
 
 출력:
   model/rf.joblib      학습된 모델 + 특징 이름 + 클래스
@@ -38,7 +44,11 @@ def main() -> None:
 
     p = argparse.ArgumentParser(description="RF 기준 모델 학습 (P3)")
     p.add_argument("run_dirs", nargs="*")
-    p.add_argument("--all", action="store_true", help="data/runs 전체")
+    p.add_argument("--all", action="store_true", help="--runs-dir 안의 실험 전체")
+    p.add_argument("--runs-dir", default=None,
+                   help="--all 이 볼 폴더 (기본 data/runs, 13주차 반복 데이터는 data/w13_runs)")
+    p.add_argument("--test-last", type=int, default=1, metavar="N",
+                   help="--split run: 시나리오마다 마지막 N개 실험을 test로 (기본 1)")
     p.add_argument("--split", choices=["run", "random"], default="run",
                    help="run: 시나리오마다 마지막 실험을 test로(기본, 인접 창 누수 없음). "
                         "random: 행 단위 랜덤 분할(점수가 부풀려질 수 있음)")
@@ -58,7 +68,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
 
-    runs = list(a.run_dirs) + (all_runs() if a.all else [])
+    runs = list(a.run_dirs) + (all_runs(a.runs_dir) if a.all else [])
     if not runs:
         sys.exit("학습할 실험 폴더가 없습니다. --all 또는 폴더를 지정하세요.")
     X, y, meta = build(runs)
@@ -91,8 +101,9 @@ def main() -> None:
             np.arange(len(y)), test_size=a.test_size, random_state=a.seed,
             stratify=stratify)
     else:
-        idx_tr, idx_te, test_runs = run_split(meta, a.test_run)
-        print("[split] test 실험:", ", ".join(test_runs))
+        idx_tr, idx_te, test_runs = run_split(meta, a.test_run, a.test_last)
+        print(f"[split] test 실험 {len(test_runs)}개:", ", ".join(test_runs[:12])
+              + (" …" if len(test_runs) > 12 else ""))
     Xtr, Xte, ytr, yte = X[idx_tr], X[idx_te], y[idx_tr], y[idx_te]
     meta_te = [meta[i] for i in idx_te]
     print(f"[split] train {len(ytr)}행, test {len(yte)}행")
@@ -122,6 +133,24 @@ def main() -> None:
                 yte[sel], pred[sel], labels=labels_sorted, zero_division=0,
                 output_dict=True)
 
+    # 시나리오별 탐지율: 공격 행 중 맞는 공격으로 판정한 비율, 정상 행 중 공격으로 판정한 비율
+    by_scn = {}
+    for scn in sorted({m["scenario"] for m in meta_te}):
+        sel = np.array([m["scenario"] == scn for m in meta_te])
+        atk = sel & (yte != "normal")
+        nor = sel & (yte == "normal")
+        by_scn[scn] = {
+            "attack_rows": int(atk.sum()),
+            "detected": int((pred[atk] == yte[atk]).sum()),
+            "normal_rows": int(nor.sum()),
+            "false_alarm": int((pred[nor] != "normal").sum())}
+    if len(by_scn) > 1:
+        print("\n[평가] 시나리오별 (공격 행 탐지 / 정상 행 오탐)")
+        for scn, d in by_scn.items():
+            rate = f"{d['detected'] / d['attack_rows']:.3f}" if d["attack_rows"] else "  -  "
+            print(f"  {scn:18s} 탐지 {d['detected']:5d}/{d['attack_rows']:<5d} ({rate})  "
+                  f"오탐 {d['false_alarm']}/{d['normal_rows']}")
+
     imp = sorted(zip(FEATURES, clf.feature_importances_),
                  key=lambda t: -t[1])[:8]
     print("\n[특징 중요도] 상위 8")
@@ -135,7 +164,7 @@ def main() -> None:
         "split": a.split,
         "test_runs": sorted({m["run"] for m in meta_te}),
         "train_rows": int(len(ytr)), "test_rows": int(len(yte)),
-        "report": rep, "report_by_source": by_source,
+        "report": rep, "report_by_source": by_source, "by_scenario": by_scn,
         "confusion_matrix": {"labels": labels_sorted, "matrix": cm.tolist()},
         "feature_importance": {k: float(v) for k, v in
                                zip(FEATURES, clf.feature_importances_)},
@@ -150,12 +179,12 @@ def main() -> None:
     print(f"\n[저장] model/rf{sfx}.joblib, model/metrics{sfx}.json")
 
 
-def run_split(meta, force_test=()):
-    """실험 단위 분할: 시나리오마다 실험 이름(시각순) 마지막 하나를 test로.
+def run_split(meta, force_test=(), last: int = 1):
+    """실험 단위 분할: 시나리오마다 실험 이름(시각순) 마지막 `last`개를 test로.
 
     force_test에 걸린 실험은 무조건 test로 가고, 나머지 실험으로 같은 규칙을
-    적용합니다. 실험이 1개뿐인 시나리오는 train에 둡니다(test에 넣으면 학습에
-    그 공격이 하나도 없게 되므로).
+    적용합니다. 시나리오마다 적어도 1개는 train에 남깁니다(실험이 1개뿐이면 train에 둠:
+    test에 넣으면 학습에 그 공격이 하나도 없게 되므로).
     """
     def forced(m):
         return any(t in m["run"] or t == m["source"] for t in force_test)
@@ -166,8 +195,8 @@ def run_split(meta, force_test=()):
             by_scn.setdefault(m["scenario"], set()).add(m["run"])
     test_runs = {m["run"] for m in meta if forced(m)}
     for runs in by_scn.values():
-        if len(runs) >= 2:
-            test_runs.add(max(runs))
+        n = min(last, len(runs) - 1)
+        test_runs.update(sorted(runs)[len(runs) - n:] if n > 0 else [])
     idx_tr = [i for i, m in enumerate(meta) if m["run"] not in test_runs]
     idx_te = [i for i, m in enumerate(meta) if m["run"] in test_runs]
     return idx_tr, idx_te, sorted(test_runs)
