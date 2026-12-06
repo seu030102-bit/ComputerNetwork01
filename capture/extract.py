@@ -23,7 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from capture.features import WINDOWS, FeatureAggregator, hosts_from_meta  # noqa: E402
+from capture.features import (WINDOWS, FeatureAggregator, hosts_from_meta,  # noqa: E402
+                              legit_dhcp_from_meta)
+from capture.pcapio import read_pcap  # noqa: E402
 from common.records import write  # noqa: E402
 
 
@@ -33,18 +35,22 @@ def load_meta(run_dir: Path):
     return meta, mac2port, mac2ip
 
 
-def extract(run_dir: Path) -> None:
-    from scapy.all import PcapReader
+def extract_records(pcap: Path, meta: dict) -> dict:
+    """pcap 하나 → {창: (host 기록들, seg 기록들)}. publish.py(공개본 검증)도 씀."""
+    mac2port, mac2ip = hosts_from_meta(meta)
+    agg = FeatureAggregator(mac2port, mac2ip, legit_dhcp=legit_dhcp_from_meta(meta))
+    for ts, data in read_pcap(pcap):     # scapy 없이 바이트로 (capture/fastparse.py)
+        agg.add_raw(ts, data)
+    return agg.flush(None)  # 끝까지 다 읽었으니 모든 창을 내보냄
 
-    _, mac2port, mac2ip = load_meta(run_dir)
+
+def extract(run_dir: Path) -> None:
+    meta, _, _ = load_meta(run_dir)
     pcap = run_dir / "capture.pcap"
     if not pcap.exists():
         sys.exit(f"capture.pcap 없음: {run_dir} (run.py를 --no-pcap 없이 실행했는지 확인)")
 
-    agg = FeatureAggregator(mac2port, mac2ip)
-    for pkt in PcapReader(str(pcap)):
-        agg.add(pkt)
-    out = agg.flush(None)  # 끝까지 다 읽었으니 모든 창을 내보냄
+    out = extract_records(pcap, meta)
 
     for w in WINDOWS:
         hosts, segs = out[w]

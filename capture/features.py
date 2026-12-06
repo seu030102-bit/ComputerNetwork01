@@ -4,8 +4,8 @@
 그래서 같은 패킷이면 오프라인과 실시간 특징이 똑같이 나옵니다. 형식은 data-format 2.2, 2.3.
 
     agg = FeatureAggregator(mac2port, mac2ip)
-    for pkt in packets:          # 시각 순서
-        agg.add(pkt)
+    for ts, data in packets:     # 시각 순서 (scapy 패킷이면 agg.add(pkt))
+        agg.add_raw(ts, data)
     out = agg.flush(upto_ts)     # 창 끝 ≤ upto_ts 인 창을 기록으로 (None이면 전부)
     out[1] -> (host 기록들, seg 기록들)   # 1초 창
     out[5] -> (host 기록들, seg 기록들)   # 5초 창
@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from capture.fastparse import parse  # noqa: E402
 from common.records import make  # noqa: E402
 
 WINDOWS = (1, 5)
@@ -65,6 +66,28 @@ class SegAgg:
         self.dhcp_servers = set()
 
 
+def mac_from_chaddr(chaddr) -> str | None:
+    """BOOTP chaddr(16바이트, 앞 6바이트가 MAC) → 'aa:bb:..'. 비었거나 0이면 None."""
+    if isinstance(chaddr, str):
+        chaddr = chaddr.encode("latin1")
+    b = bytes(chaddr or b"")[:6]
+    if len(b) < 6 or not any(b):
+        return None
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def legit_dhcp_from_meta(meta: dict) -> set[str]:
+    """meta.json의 정상 DHCP 서버 MAC 목록 (없으면 role=dhcp_server 호스트)."""
+    macs = set(meta.get("dhcp_servers") or [])
+    macs |= {h["mac"] for h in meta.get("hosts", []) if h.get("role") == "dhcp_server"}
+    return {m.lower() for m in macs}
+
+
+def legit_dhcp_from_env() -> set[str]:
+    from env.hosts import HOSTS
+    return {h.mac for h in HOSTS if h.role == "dhcp_server"}
+
+
 def hosts_from_meta(meta: dict) -> tuple[dict, dict]:
     """meta.json → (MAC→(sw, port), MAC→IP)."""
     mac2port, mac2ip = {}, {}
@@ -81,12 +104,12 @@ def hosts_from_env() -> tuple[dict, dict]:
 
 
 class FeatureAggregator:
-    def __init__(self, mac2port: dict, mac2ip: dict, windows=WINDOWS):
-        from scapy.all import (ARP, BOOTP, DHCP, DNS, ICMP, IP, TCP, UDP,  # noqa: F401
-                               Ether)
-        self._L = dict(ARP=ARP, BOOTP=BOOTP, DHCP=DHCP, DNS=DNS, ICMP=ICMP, IP=IP,
-                       TCP=TCP, UDP=UDP, Ether=Ether)
+    def __init__(self, mac2port: dict, mac2ip: dict, windows=WINDOWS,
+                 legit_dhcp: set[str] | None = None):
         self.mac2port, self.mac2ip = mac2port, mac2ip
+        # 대응표를 갱신해도 되는 DHCP 서버 MAC (P4 sdn/binding.py와 같은 규칙).
+        # None이면 모든 ACK를 믿음(서버 목록을 모르는 공개 데이터셋 등).
+        self.legit_dhcp = {m.lower() for m in legit_dhcp} if legit_dhcp else None
         self.windows = tuple(windows)
         self.bindings: dict[str, str] = {}       # ip -> mac (학습된 대응표)
         self.recent_req: dict[str, float] = {}   # who-has 대상 ip -> 마지막 요청 시각
@@ -108,26 +131,27 @@ class FeatureAggregator:
     # ------------------------------------------------------------ 패킷 하나
 
     def add(self, pkt) -> None:
-        L = self._L
-        ARP, BOOTP, DHCP, DNS = L["ARP"], L["BOOTP"], L["DHCP"], L["DNS"]
-        ICMP, IP, TCP, UDP, Ether = L["ICMP"], L["IP"], L["TCP"], L["UDP"], L["Ether"]
-        if not pkt.haslayer(Ether):
+        """scapy 패킷 하나 (예전 방식 호환). 바이트로 바꿔 add_raw로 넘김."""
+        self.add_raw(float(pkt.time), bytes(pkt))
+
+    def add_raw(self, ts: float, data: bytes) -> None:
+        """이더넷 프레임 바이트 하나. 해석은 fastparse(scapy와 같은 판단, 약 10배 빠름)."""
+        p = parse(ts, data)
+        if p is None:
             return
-        ts = float(pkt.time)
         if self.t0 is None:
             self.t0 = ts
-        eth = pkt[Ether]
-        smac, dmac = eth.src.lower(), eth.dst.lower()
+        smac, dmac = p.smac, p.dmac
         # 캡처 포트(mon0) 자신이 켜질 때 내보내는 IPv6 자동 설정 패킷은 실험 트래픽이 아님.
         # 실험망은 IPv4 전용이므로 meta에 없는 MAC의 IPv6 패킷은 버림.
-        if eth.type == 0x86DD and smac not in self.mac2port:
+        if p.etype == 0x86DD and smac not in self.mac2port:
             return
         idxs = {w: int((ts - self.t0) // w) for w in self.windows}
         if any(idxs[w] <= self.done[w] for w in self.windows):
             self.late += 1      # 이미 내보낸 창 → 버림 (실시간 지연 패킷)
             return
         self.packets += 1
-        size = len(pkt)
+        size = p.size
         seen_new = smac not in self.seen_src_macs
         self.seen_src_macs.add(smac)
         sw, port = self._port_of(smac)
@@ -135,14 +159,13 @@ class FeatureAggregator:
         # ARP 상태 갱신 (전역 시간순)
         is_unsolicited = conflict_ip = claim_ip = None
         arp_kind = None
-        if pkt.haslayer(ARP):
-            arp = pkt[ARP]
-            psrc, pdst = arp.psrc, arp.pdst
-            hwsrc = (arp.hwsrc or smac).lower()
-            if arp.op == 1:          # who-has (요청)
+        if p.arp_op is not None:
+            psrc, pdst = p.arp_psrc, p.arp_pdst
+            hwsrc = p.arp_hwsrc or smac
+            if p.arp_op == 1:          # who-has (요청)
                 arp_kind = "req"
                 self.recent_req[pdst] = ts
-            elif arp.op == 2:        # is-at (응답)
+            elif p.arp_op == 2:        # is-at (응답)
                 arp_kind = "rep"
                 claim_ip = psrc
                 last = self.recent_req.get(psrc)
@@ -152,42 +175,41 @@ class FeatureAggregator:
                     conflict_ip = psrc
                 else:
                     self.bindings.setdefault(psrc, hwsrc)
-            if arp.op == 2 and psrc == pdst:
+            if p.arp_op == 2 and psrc == pdst:
                 arp_kind = "grat"    # gratuitous
 
         # DHCP 메시지 종류
-        dhcp_kind = None
-        if pkt.haslayer(DHCP):
-            for opt in pkt[DHCP].options:
-                if isinstance(opt, tuple) and opt[0] == "message-type":
-                    dhcp_kind = {1: "discover", 2: "offer", 3: "request",
-                                 5: "ack"}.get(opt[1])
-            if dhcp_kind == "ack" and pkt.haslayer(BOOTP):   # DHCP ACK가 가장 신뢰
-                yi = getattr(pkt[BOOTP], "yiaddr", None)
-                if yi and yi != "0.0.0.0":
-                    self.bindings[yi] = smac
+        dhcp_kind = p.dhcp_kind
+        if dhcp_kind == "ack":       # DHCP ACK가 가장 신뢰
+            # ACK를 보낸 건 서버이므로 IP 주인은 BOOTP chaddr(클라이언트 MAC).
+            # 정상 서버 목록이 있으면 가짜 서버 ACK로는 표를 바꾸지 않음.
+            yi = p.yiaddr
+            client = mac_from_chaddr(p.chaddr)
+            trusted = self.legit_dhcp is None or smac in self.legit_dhcp
+            if yi and yi != "0.0.0.0" and client and trusted:
+                self.bindings[yi] = client
 
+        is_ip = p.ip_src is not None
+        flags = p.tcp_flags
+        is_syn = flags is not None and flags & 0x02 and not flags & 0x10
         for w in self.windows:
             idx = idxs[w]
             h = self.host_agg[w][idx][smac]
             h.pkts += 1
             h.bytes += size
-            if pkt.haslayer(IP):
-                ipl = pkt[IP]
+            if is_ip:
                 if h.ip is None:
-                    h.ip = ipl.src
-                h.dst_ip_count[ipl.dst] += 1
-                if pkt.haslayer(TCP):
-                    tcp = pkt[TCP]
-                    if tcp.dport:
-                        h.dst_port_set.add(int(tcp.dport))
-                    flags = int(tcp.flags)
-                    if flags & 0x02 and not flags & 0x10:
+                    h.ip = p.ip_src
+                h.dst_ip_count[p.ip_dst] += 1
+                if flags is not None:
+                    if p.tcp_dport:
+                        h.dst_port_set.add(p.tcp_dport)
+                    if is_syn:
                         h.tcp_syn += 1
-                elif pkt.haslayer(UDP):
-                    if pkt[UDP].dport:
-                        h.dst_port_set.add(int(pkt[UDP].dport))
-                    if pkt.haslayer(DNS) and pkt[DNS].qr == 1:
+                elif p.udp_dport is not None:
+                    if p.udp_dport:
+                        h.dst_port_set.add(p.udp_dport)
+                    if p.dns_qr == 1:
                         h.dns_resp += 1
             if arp_kind == "req":
                 h.arp_req += 1
@@ -212,13 +234,12 @@ class FeatureAggregator:
             din = self.host_agg[w][idx].get(dmac)
             if din is not None or dmac in self.seen_src_macs:
                 din = self.host_agg[w][idx][dmac]
-                if pkt.haslayer(TCP):
-                    f = int(pkt[TCP].flags)
-                    if f & 0x12 == 0x12:
+                if flags is not None:
+                    if flags & 0x12 == 0x12:
                         din.tcp_synack_in += 1
-                    if f & 0x04:
+                    if flags & 0x04:
                         din.tcp_rst_in += 1
-                if pkt.haslayer(ICMP) and int(pkt[ICMP].type) == 3:
+                if p.icmp_type == 3:
                     din.icmp_unreach_in += 1
 
             # 구간(포트) 집계 — MAC으로 포트 역산, 모르면 null 구간
@@ -230,16 +251,17 @@ class FeatureAggregator:
                 s.new_src_macs.add(smac)
             if arp_kind in ("rep", "grat"):
                 s.arp_rep += 1
-            if pkt.haslayer(TCP) and int(pkt[TCP].flags) & 0x02 and not int(pkt[TCP].flags) & 0x10:
+            if is_syn:
                 s.tcp_syn += 1
             if dhcp_kind == "discover":
                 s.dhcp_discover += 1
-                ch = getattr(pkt[BOOTP], "chaddr", b"")[:6] if pkt.haslayer(BOOTP) else b""
+                ch = p.chaddr[:6] if p.chaddr else b""
                 if ch:
                     s.dhcp_chaddrs.add(bytes(ch))
             elif dhcp_kind == "offer":
                 s.dhcp_offer += 1
                 s.dhcp_servers.add(smac)
+
 
     # ------------------------------------------------------------ 기록 내보내기
 
