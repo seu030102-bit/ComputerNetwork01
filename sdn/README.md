@@ -89,6 +89,27 @@ SDN_BLOCK_TIMEOUT=300 \
 |---|---|
 | `binding.py` | 대응표 (단위 테스트 가능) |
 | `inbox.py` | JSONL tail (`readline` — `tell()` OSError 회귀 방지) |
+| `preblock_check.py` | 사전 차단·해제 실측 점검 (Mininet, `sudo`) — 아래 "리뷰 반영" |
+
+### 리뷰 반영 (PR #13, 실측으로 확인)
+
+- ARP·DHCP는 학습 전달 흐름(우선순위 1)보다 높은 흐름(5)으로 **항상 컨트롤러**에 올라옵니다.
+  (우선순위: 학습 1 < 컨트롤러 5 < 사후 차단 100 < pre_drop 110)
+- 게이트웨이·DHCP 서버는 `env/hosts.py`에서 MAC과 **포트까지** 미리 등록합니다. 공격자가 먼저
+  주장하거나, 같은 MAC을 다른 포트에서 보내도 충돌입니다.
+- ARP **요청·응답** 모두 검사합니다. 판정과 drop은 ARP 본문이 아니라 실제 이더넷 발신 MAC과
+  `in_port` 기준이고, 둘이 다르면 위조로 보고 이더넷 쪽(진짜 발신자)을 막습니다.
+- 차단 기록(`_blocked`)에 만료 시각을 두어, 스위치의 `hard_timeout`으로 흐름이 사라질 때 같이 지웁니다.
+- 해제(`unblock`)는 MAC이면 그 MAC의 모든 차단, 포트면 그 포트의 모든 차단(mac+port 포함)과
+  pre_drop 흐름을 같은 match·우선순위로 지우고, 중복 기록과 처음 본 ARP로 배운 대응표도 정리합니다.
+  (DHCP·사전 등록 항목은 신뢰 항목이라 남김)
+- DHCP 클라이언트는 `chaddr`(문자열·bytes 모두)로 식별하고, 포트는 첫 ARP에서 채웁니다.
+- pre_drop은 ARP만 막으므로, live 캡처는 pre_drop만 있는 대상의 **첫 경보는 SDN으로 보내**
+  사후 차단(block)까지 이어지게 합니다 (`capture/live.py`). 완전 차단(block)된 대상은 그대로 안 보냄.
+
+```bash
+sudo env PYTHONPATH=$PWD python3 sdn/preblock_check.py     # 8개 시나리오, 전부 PASS여야 함
+```
 
 ### 회귀 (PR #11)
 

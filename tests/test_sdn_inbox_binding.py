@@ -9,11 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from sdn.binding import BindingTable  # noqa: E402
+from sdn.binding import BindingTable, normalize_chaddr  # noqa: E402
 from sdn.compare_modes import render_md, summarize  # noqa: E402
 from sdn.inbox import read_new_records  # noqa: E402
 from sdn.policy import (  # noqa: E402
-    is_allowlisted, make_pre_drop_action, make_unblock_action,
+    BlockDeduper, is_allowlisted, make_pre_drop_action, make_unblock_action,
 )
 from common.records import endpoint, make, write  # noqa: E402
 
@@ -130,3 +130,54 @@ class TestCompareModes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBindingReview(unittest.TestCase):
+    """PR #13 리뷰 항목: 포트 비교, 사전 등록, 해제 뒤 정리, chaddr 형식."""
+
+    def test_same_mac_other_port_is_conflict(self):
+        t = BindingTable()
+        t.set_binding("10.0.0.254", "00:00:00:00:00:fe", 5)
+        self.assertEqual(t.observe_arp_reply("10.0.0.254", "00:00:00:00:00:fe", 5), "ok")
+        self.assertEqual(t.observe_arp_reply("10.0.0.254", "00:00:00:00:00:fe", 4), "conflict")
+
+    def test_attacker_first_cannot_take_static_gateway(self):
+        t = BindingTable()
+        t.set_binding("10.0.0.254", "00:00:00:00:00:fe", 5)    # 사전 등록
+        self.assertEqual(t.observe_arp_reply("10.0.0.254", "00:00:00:00:00:04", 4), "conflict")
+        self.assertEqual(t.observe_arp_reply("10.0.0.254", "00:00:00:00:00:fe", 5), "ok")
+
+    def test_dhcp_client_without_port_gets_port_from_first_arp(self):
+        t = BindingTable(legit_dhcp={"00:00:00:00:00:fd"})
+        b = t.learn_dhcp_ack("10.0.0.1", "00:00:00:00:00:01", None,
+                             server_mac="00:00:00:00:00:fd")
+        self.assertEqual((b.mac, b.port, b.source), ("00:00:00:00:00:01", None, "dhcp"))
+        self.assertEqual(t.observe_arp_reply("10.0.0.1", "00:00:00:00:00:01", 1), "ok")
+        self.assertEqual(t.get("10.0.0.1").port, 1)
+        self.assertEqual(t.get("10.0.0.1").source, "dhcp")
+        self.assertEqual(t.observe_arp_reply("10.0.0.1", "00:00:00:00:00:01", 3), "conflict")
+
+    def test_forget_learned_keeps_trusted(self):
+        t = BindingTable()
+        t.set_binding("10.0.0.254", "00:00:00:00:00:fe", 5)             # static
+        t.learn_dhcp_ack("10.0.0.1", "00:00:00:00:00:01", None)         # dhcp
+        t.observe_arp_reply("10.0.0.2", "00:00:00:00:00:02", 2)         # arp
+        gone = t.forget_learned(["10.0.0.254", "10.0.0.1", "10.0.0.2"])
+        self.assertEqual(gone, ["10.0.0.2"])
+        self.assertIsNotNone(t.get("10.0.0.254"))
+        self.assertIsNotNone(t.get("10.0.0.1"))
+
+    def test_normalize_chaddr(self):
+        self.assertEqual(normalize_chaddr("00:00:00:00:00:04"), "00:00:00:00:00:04")
+        self.assertEqual(normalize_chaddr("00:00:00:00:00:AA"), "00:00:00:00:00:aa")
+        raw = bytes.fromhex("000000000004") + b"\x00" * 10
+        self.assertEqual(normalize_chaddr(raw), "00:00:00:00:00:04")
+        self.assertIsNone(normalize_chaddr(None))
+        self.assertIsNone(normalize_chaddr("garbage"))
+
+    def test_deduper_forget(self):
+        d = BlockDeduper(window=10)
+        self.assertTrue(d.allow(("pre", 1, "10.0.0.1", "aa"), 100))
+        self.assertFalse(d.allow(("pre", 1, "10.0.0.1", "aa"), 101))
+        self.assertEqual(d.forget(lambda k: k[3] == "aa"), 1)
+        self.assertTrue(d.allow(("pre", 1, "10.0.0.1", "aa"), 102))

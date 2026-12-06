@@ -10,6 +10,7 @@ from __future__ import annotations
 from common.records import endpoint, make, now
 
 # OpenFlow 우선순위: table-miss=0, L2 학습=1, 차단은 그보다 높음
+TO_CONTROLLER_PRIORITY = 5   # ARP·DHCP는 항상 컨트롤러로 (학습 흐름보다 높게)
 DROP_PRIORITY = 100
 PRE_DROP_PRIORITY = 110  # 사전 차단(ARP)이 사후 차단보다 우선
 DEDUP_SEC = 10.0
@@ -179,3 +180,10 @@ class BlockDeduper:
             return False
         self._last[key] = ts
         return True
+
+    def forget(self, match) -> int:
+        """match(key)가 True인 기록을 지움(차단 해제 뒤 다시 차단할 수 있게)."""
+        gone = [k for k in self._last if match(k)]
+        for k in gone:
+            del self._last[k]
+        return len(gone)
