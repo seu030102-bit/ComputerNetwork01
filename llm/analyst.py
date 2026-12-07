@@ -15,6 +15,7 @@
 
 사용:
     python3 llm/analyst.py data/runs/<run_id>                 # LLM (키 없으면 템플릿 + 안내)
+    python3 llm/analyst.py --alerts llm/samples.jsonl         # 샘플 경보 7건 (공격 6종 + AI 오탐 1건)
     python3 llm/analyst.py data/runs/<run_id> --no-llm        # 템플릿만
     python3 llm/analyst.py data/runs/<run_id> --out report.md
 """
@@ -35,6 +36,7 @@ from common.records import read  # noqa: E402
 from env.hosts import HOSTS  # noqa: E402
 
 DEFAULT_MODEL = "claude-haiku-5-5"
+LAST_ERROR: str | None = None   # 마지막 호출 실패의 예외 종류(메시지·키는 담지 않음)
 TIMEOUT_SEC = 10.0
 MAX_TEXT = 400
 CONFIDENCE = ("높음", "중간", "낮음")
@@ -255,7 +257,9 @@ def analyze(alert: dict, client=None, model: str | None = None, block: dict | No
             system=_SYSTEM, messages=[{"role": "user", "content": build_prompt(alert)}])
         text = "".join(getattr(b, "text", "") for b in resp.content)
         got = parse_llm_json(text)
-    except Exception:  # noqa: BLE001  네트워크·인증·형식 오류 모두 템플릿으로
+    except Exception as exc:  # noqa: BLE001  네트워크·인증·형식 오류 모두 템플릿으로
+        global LAST_ERROR
+        LAST_ERROR = type(exc).__name__
         got = None
     if got is None or invented_ids(alert, got):
         return base
@@ -279,8 +283,10 @@ def load_alerts(run_dir: Path) -> list[dict]:
     return sorted(out, key=lambda a: a["ts"])
 
 
-def render(items: list[dict], title: str) -> str:
+def render(items: list[dict], title: str, model: str | None = None) -> str:
+    n_llm = sum(r["source"] == "llm" for r in items)
     lines = [f"# {title}", "",
+             f"작성: LLM {n_llm}건 / 템플릿 {len(items) - n_llm}건" + (f" (모델 {model})" if n_llm and model else ""), "",
              "권고만 제공한다(승인 모드). 차단은 사람이 정하며 SDN과 연결되어 있지 않다.", ""]
     for i, r in enumerate(items, 1):
         lines += [f"## {i}. {r['attack']} ({r['alert_id']}) — 신뢰도 {r['confidence']}, 작성 {r['source']}", "",
@@ -297,7 +303,8 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="경보 분석가 (LLM, 시연용)")
-    p.add_argument("run_dirs", nargs="+")
+    p.add_argument("run_dirs", nargs="*", help="실험 폴더들 (--alerts를 쓰면 생략)")
+    p.add_argument("--alerts", help="경보·action이 든 JSONL (예: llm/samples.jsonl)")
     p.add_argument("--no-llm", action="store_true", help="API를 부르지 않고 템플릿만")
     p.add_argument("--first", action="store_true", help="실험마다 첫 경보만")
     p.add_argument("--attack", help="이 공격 종류의 경보만")
@@ -308,7 +315,14 @@ def main() -> int:
     if not a.no_llm and client is None:
         print("[llm] API 키(ANTHROPIC_API_KEY 또는 ~/.anthropic_key)나 anthropic 패키지가 없어 "
               "템플릿으로 만듭니다", file=sys.stderr)
+    if not a.run_dirs and not a.alerts:
+        p.error("실험 폴더나 --alerts 파일을 주세요")
     items = []
+    if a.alerts:
+        recs = list(read(Path(a.alerts)))
+        actions = [r for r in recs if r["type"] == "action"]
+        for al in (r for r in recs if r["type"] == "alert"):
+            items.append(analyze(al, client, block=find_block(al.get("alert_id"), actions)))
     for d in map(Path, a.run_dirs):
         alerts = [x for x in load_alerts(d)
                   if (not a.attack or x["attack"] == a.attack)
@@ -318,7 +332,13 @@ def main() -> int:
             items.append(analyze(al, client, block=find_block(al.get("alert_id"), actions)))
     n_llm = sum(r["source"] == "llm" for r in items)
     print(f"[llm] {len(items)}건 중 LLM 작성 {n_llm}건, 템플릿 {len(items) - n_llm}건", file=sys.stderr)
-    text = render(items, "경보 분석")
+    if client is not None and items and n_llm == 0:
+        # 키는 있는데 호출이 전부 실패. 템플릿 결과로 기존(실제 LLM) 결과 파일을 덮어쓰지 않는다.
+        print(f"[llm] 호출이 전부 실패했습니다 (마지막 오류: {LAST_ERROR or '응답 검증 실패'}). "
+              "키·네트워크·모델 이름(LLM_MODEL)을 확인하세요. 결과 파일은 쓰지 않았습니다.", file=sys.stderr)
+        return 3
+    model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
+    text = render(items, "경보 분석", model)
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
         print(f"[llm] {len(items)}건 → {a.out}")

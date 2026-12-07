@@ -173,6 +173,45 @@ class TestInvented(unittest.TestCase):
         self.assertEqual(r["source"], "llm")
 
 
+class TestCli(unittest.TestCase):
+    """키는 있는데 호출이 전부 실패하면 결과 파일을 쓰지 않고 종료코드 3."""
+
+    def _run(self, client, *extra):
+        import tempfile
+        d = tempfile.mkdtemp()
+        out = Path(d) / "out.md"
+        argv = ["analyst.py", "--alerts", str(ROOT / "llm" / "samples.jsonl"), "--out", str(out), *extra]
+        with mock.patch.object(sys, "argv", argv),                 mock.patch.object(analyst, "make_client", return_value=client):
+            code = analyst.main()
+        return code, out
+
+    def test_all_calls_fail_exit_3_and_no_file(self):
+        code, out = self._run(Fake(exc=TimeoutError()))
+        self.assertEqual(code, 3)
+        self.assertFalse(out.exists())
+        self.assertEqual(analyst.LAST_ERROR, "TimeoutError")
+
+    def test_success_writes_file_with_counts(self):
+        good = Fake(json.dumps(GOOD, ensure_ascii=False))
+        code, out = self._run(good)
+        self.assertEqual(code, 0)
+        lines = out.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any(l.startswith("작성: LLM 7건 / 템플릿 0건") for l in lines), lines[:5])
+        self.assertGreaterEqual(len(good.calls), 7)
+
+    def test_no_llm_flag_never_calls_api(self):
+        c = Fake(json.dumps(GOOD, ensure_ascii=False))
+        code, out = self._run(c, "--no-llm")
+        self.assertEqual((code, c.calls), (0, []))
+
+    def test_samples_file_is_clean(self):
+        txt = (ROOT / "llm" / "samples.jsonl").read_text(encoding="utf-8")
+        for bad in ("C:\\", "/mnt/", "Users", "api_key", "sk-"):
+            self.assertNotIn(bad, txt)
+        recs = [json.loads(l) for l in txt.splitlines() if l.strip()]
+        self.assertEqual(sum(r["type"] == "alert" for r in recs), 7)
+
+
 class TestClient(unittest.TestCase):
     def _env(self, **kw):
         base = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE")}
