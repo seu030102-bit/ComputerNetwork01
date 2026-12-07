@@ -1,17 +1,21 @@
-"""경보 분석가 (LLM, 시연용): 경보 한 건 → 설명·근거·신뢰도·대응 권고.
+"""경보 분석가 (LLM): 경보 한 건 → 설명·근거·신뢰도·대응 권고.
 
 원칙
+- **LLM(Claude API)이 기본이다.** 키가 없거나 호출·검증이 실패한 경보만 규칙 기반 템플릿으로 대신하고,
+  어느 쪽이 만들었는지 `source`("llm" / "template")에 남긴다. `--no-llm`이면 API를 아예 부르지 않는다.
 - **권고만 한다.** 차단 여부는 정하지 않는다(승인 모드). SDN과 연결되어 있지 않다.
-- **실패하면 템플릿.** API 키가 없거나, 호출·형식 검사가 실패하면 규칙 기반 템플릿으로 대신한다.
-  어느 쪽이 만들었는지 `source`("llm" / "template")에 남긴다.
 - **보내는 정보를 줄인다.** API에는 공격 종류·탐지기·점수·공격자 MAC/IP/포트·근거 특징만 보낸다.
-  경보의 나머지 필드와 실험 경로·사용자 정보는 보내지 않는다.
-- **정상 인프라 경고.** 공격자로 지목된 MAC이 게이트웨이·DHCP 서버면, 어떤 경로로 만든 분석이든
-  "오탐 가능, 차단 금지" 경고를 붙인다(AI가 정상 DHCP 서버를 가짜 서버로 오탐한 적이 있음).
+  경보 ID·요약·시각·실험 경로·피해자 정보는 보내지 않는다.
+- **지어낸 사실은 버린다.** 응답에 입력에 없는 MAC·IP가 나오면 그 응답을 쓰지 않는다.
+- **정상 인프라 경고.** 공격자로 지목된 MAC이 게이트웨이·DHCP 서버면, 응답이 무엇이든
+  "오탐 가능, 차단 금지"로 권고를 덮어쓴다(AI가 정상 DHCP 서버를 가짜 서버로 오탐한 적이 있음).
+
+키: 환경 변수 `ANTHROPIC_API_KEY`, 없으면 키 파일(`ANTHROPIC_API_KEY_FILE`, 기본 `~/.anthropic_key`).
+키는 저장소에 두지 않고 출력하지 않는다.
 
 사용:
-    python3 llm/analyst.py data/runs/<run_id>                 # 템플릿
-    ANTHROPIC_API_KEY=... python3 llm/analyst.py data/runs/<run_id> --llm
+    python3 llm/analyst.py data/runs/<run_id>                 # LLM (키 없으면 템플릿 + 안내)
+    python3 llm/analyst.py data/runs/<run_id> --no-llm        # 템플릿만
     python3 llm/analyst.py data/runs/<run_id> --out report.md
 """
 
@@ -203,15 +207,41 @@ def parse_llm_json(text: str) -> dict | None:
             "confidence": d["confidence"], "evidence_points": [_clip(p, 120) for p in pts[:4]]}
 
 
+def read_api_key() -> str | None:
+    """환경 변수 → 키 파일 순. 값은 어디에도 출력하지 않는다."""
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if key:
+        return key
+    path = Path(os.environ.get("ANTHROPIC_API_KEY_FILE") or Path.home() / ".anthropic_key")
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def make_client():
     """anthropic 클라이언트. 키나 패키지가 없으면 None."""
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    key = read_api_key()
+    if not key:
         return None
     try:
         import anthropic
     except ImportError:
         return None
-    return anthropic.Anthropic(timeout=TIMEOUT_SEC)
+    return anthropic.Anthropic(api_key=key, timeout=TIMEOUT_SEC)
+
+
+# 는 한글도 단어 문자로 봐서 "…:99가"처럼 한글이 붙으면 매치가 안 된다 -> ASCII 기준 lookaround
+_MAC_RE = re.compile(r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}(?![0-9a-fA-F:])")
+_IP_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])")
+
+
+def invented_ids(alert: dict, got: dict) -> set[str]:
+    """응답에 나왔지만 입력(보낸 프롬프트)에는 없는 MAC·IP."""
+    given = build_prompt(alert).lower()
+    text = " ".join([got["summary"], got["recommendation"], *got["evidence_points"]]).lower()
+    found = set(_MAC_RE.findall(text)) | set(_IP_RE.findall(text))
+    return {x for x in found if x not in given}
 
 
 def analyze(alert: dict, client=None, model: str | None = None, block: dict | None = None) -> dict:
@@ -227,7 +257,7 @@ def analyze(alert: dict, client=None, model: str | None = None, block: dict | No
         got = parse_llm_json(text)
     except Exception:  # noqa: BLE001  네트워크·인증·형식 오류 모두 템플릿으로
         got = None
-    if got is None:
+    if got is None or invented_ids(alert, got):
         return base
     return _apply_infra_guard(alert, {**base, **got, "source": "llm"})
 
@@ -268,15 +298,16 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description="경보 분석가 (LLM, 시연용)")
     p.add_argument("run_dirs", nargs="+")
-    p.add_argument("--llm", action="store_true", help="API 사용 (ANTHROPIC_API_KEY 필요). 없으면 템플릿")
+    p.add_argument("--no-llm", action="store_true", help="API를 부르지 않고 템플릿만")
     p.add_argument("--first", action="store_true", help="실험마다 첫 경보만")
     p.add_argument("--attack", help="이 공격 종류의 경보만")
     p.add_argument("--detector", choices=("rule", "ai", "hybrid"), help="이 탐지기의 경보만")
     p.add_argument("--out")
     a = p.parse_args()
-    client = make_client() if a.llm else None
-    if a.llm and client is None:
-        print("[llm] API 키나 anthropic 패키지가 없어 템플릿으로 만듭니다", file=sys.stderr)
+    client = None if a.no_llm else make_client()
+    if not a.no_llm and client is None:
+        print("[llm] API 키(ANTHROPIC_API_KEY 또는 ~/.anthropic_key)나 anthropic 패키지가 없어 "
+              "템플릿으로 만듭니다", file=sys.stderr)
     items = []
     for d in map(Path, a.run_dirs):
         alerts = [x for x in load_alerts(d)
@@ -285,7 +316,9 @@ def main() -> int:
         actions = list(read(d / "actions.jsonl")) if (d / "actions.jsonl").exists() else []
         for al in (alerts[:1] if a.first else alerts):
             items.append(analyze(al, client, block=find_block(al.get("alert_id"), actions)))
-    text = render(items, "경보 분석 (시연용)")
+    n_llm = sum(r["source"] == "llm" for r in items)
+    print(f"[llm] {len(items)}건 중 LLM 작성 {n_llm}건, 템플릿 {len(items) - n_llm}건", file=sys.stderr)
+    text = render(items, "경보 분석")
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")
         print(f"[llm] {len(items)}건 → {a.out}")

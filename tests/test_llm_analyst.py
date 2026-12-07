@@ -156,11 +156,52 @@ class TestLlmPath(unittest.TestCase):
         self.assertIn("결정하지 말고", analyst._SYSTEM)
 
 
+class TestInvented(unittest.TestCase):
+    def test_invented_mac_rejected(self):
+        bad = {**GOOD, "summary": "00:00:00:00:00:99가 ARP를 위조함"}
+        r = analyst.analyze(alert(), Fake(json.dumps(bad, ensure_ascii=False)))
+        self.assertEqual(r["source"], "template")
+
+    def test_invented_ip_rejected(self):
+        bad = {**GOOD, "recommendation": "10.9.9.9를 차단"}
+        r = analyst.analyze(alert(), Fake(json.dumps(bad, ensure_ascii=False)))
+        self.assertEqual(r["source"], "template")
+
+    def test_ids_from_the_alert_are_fine(self):
+        ok = {**GOOD, "summary": "00:00:00:00:00:04(10.0.0.4)가 ARP를 위조함"}
+        r = analyst.analyze(alert(), Fake(json.dumps(ok, ensure_ascii=False)))
+        self.assertEqual(r["source"], "llm")
+
+
 class TestClient(unittest.TestCase):
+    def _env(self, **kw):
+        base = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE")}
+        return mock.patch.dict(os.environ, {**base, **kw}, clear=True)
+
     def test_no_key_no_client(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("ANTHROPIC_API_KEY", None)
+        with self._env(ANTHROPIC_API_KEY_FILE="/nonexistent/key"):
+            self.assertIsNone(analyst.read_api_key())
             self.assertIsNone(analyst.make_client())
+
+    def test_key_from_env(self):
+        with self._env(ANTHROPIC_API_KEY=" sk-test ", ANTHROPIC_API_KEY_FILE="/nonexistent/key"):
+            self.assertEqual(analyst.read_api_key(), "sk-test")
+
+    def test_key_from_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "k"
+            f.write_text("sk-file\n", encoding="utf-8")
+            with self._env(ANTHROPIC_API_KEY_FILE=str(f)):
+                self.assertEqual(analyst.read_api_key(), "sk-file")
+
+    def test_empty_file_is_no_key(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "k"
+            f.write_text("  \n", encoding="utf-8")
+            with self._env(ANTHROPIC_API_KEY_FILE=str(f)):
+                self.assertIsNone(analyst.read_api_key())
 
 
 if __name__ == "__main__":
