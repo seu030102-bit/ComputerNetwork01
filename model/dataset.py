@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from capture.label import known_macs, label_record, load_meta  # noqa: E402
+from capture.label import known_macs, label_record, load_meta, trim_labels  # noqa: E402
 from common.records import read  # noqa: E402
 
 # 학습에 쓰는 feat_host 숫자 특징 (신원/시각 제외)
@@ -48,8 +48,11 @@ def has_evidence(rec: dict, label: str) -> bool:
 
 
 def _labels(run_dir: Path) -> list:
+    """labels.jsonl. 회피 공격은 capture/label.py와 같이 실제 흔적 구간으로 줄인다."""
     f = run_dir / "labels.jsonl"
-    return list(read(f)) if f.exists() else []
+    labels = list(read(f)) if f.exists() else []
+    f1 = run_dir / "features_1s.jsonl"
+    return trim_labels(labels, list(read(f1)) if f1.exists() else [])
 
 
 def label_info(rec: dict, labels: list, known=frozenset()) -> dict:
