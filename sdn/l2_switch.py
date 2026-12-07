@@ -34,6 +34,7 @@ from common.records import write  # noqa: E402
 from env.hosts import HOSTS  # noqa: E402
 from sdn.binding import BindingTable, normalize_chaddr  # noqa: E402
 from sdn.inbox import read_new_records  # noqa: E402
+from sdn.portwatch import SEGMENT_ATTACKS, PortWatch, with_port  # noqa: E402
 from sdn.policy import (  # noqa: E402
     DEFAULT_BLOCK_TIMEOUT_SEC, DROP_PRIORITY, PRE_DROP_PRIORITY,
     TO_CONTROLLER_PRIORITY,
@@ -66,6 +67,7 @@ class L2Switch(app_manager.OSKenApp):
         self._pre_blocked = {}      # (dpid, mac, port) -> 만료 시각 (pre_drop ARP 흐름)
         self._pre_ips = {}          # mac -> 그 MAC이 충돌을 낸 IP들 (해제 때 잘못 배운 표 정리)
         self._dedup = BlockDeduper()
+        self.portwatch = PortWatch(known_macs=[h.mac for h in HOSTS])
         self._pre_dedup = BlockDeduper()
         self._inbox = _default_inbox()
         self._actions_path = _default_actions()
@@ -144,6 +146,7 @@ class L2Switch(app_manager.OSKenApp):
         if self._handle_arp_pre_drop(dp, pkt, src, in_port):
             return  # 패킷 버림
 
+        self.portwatch.seen(time.time(), dp.id, in_port, src)
         self.mac_to_port.setdefault(dp.id, {})
         self.mac_to_port[dp.id][src] = in_port
 
@@ -286,6 +289,15 @@ class L2Switch(app_manager.OSKenApp):
     # ── 사후 차단 ───────────────────────────────────────────────
 
     def block_from_alert(self, alert: dict) -> dict | None:
+        if alert.get("attack") in SEGMENT_ATTACKS:
+            # 구간 경보는 포트가 비어 있다 → packet_in으로 본 실제 입구 포트로 채움
+            atk = alert.get("attacker") or {}
+            dpid = int(atk["sw"][1:]) if str(atk.get("sw") or "").startswith("s")                 and str(atk["sw"])[1:].isdigit() else 1
+            port = self.portwatch.suspect(time.time(), dpid)
+            if port is None and atk.get("port") is None:
+                self.logger.warning("구간 경보 %s: 위조 MAC 집중 포트를 못 찾음",
+                                    alert.get("alert_id"))
+            alert = with_port(alert, port)
         spec = block_spec(alert)
         if spec is None:
             self.logger.warning("차단 불가(대상 MAC/포트 없음): %s",

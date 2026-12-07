@@ -173,6 +173,32 @@ def pre_drop_unblock(lab):
     return dropped and lab.flows() == 0
 
 
+def _segment_block(lab, module: str, attack: str, rate: str):
+    """구간 경보(MAC·포트 없음)가 packet_in으로 찾은 실제 포트(4)를 차단하는지."""
+    lab.net.get("h4").cmd(f"cd {ROOT} && LAB_OK=1 PYTHONPATH={ROOT} python3 -m {module} "
+                          f"--iface h4-eth0 --rate {rate} --duration 3")
+    lab.alert(None, None, attack=attack)
+    blocks = [a for a in lab.acts() if a["action"] == "block" and a["ok"]]
+    return (len(blocks) == 1 and blocks[0]["target"]["port"] == 4
+            and not lab.ping("h4", H1[0]) and lab.ping("h1", GW_IP))
+
+
+def segment_mac_flood(lab):
+    return _segment_block(lab, "env.attacks.mac_flood", "mac_flood", "300")
+
+
+def segment_dhcp_starve(lab):
+    return _segment_block(lab, "env.attacks.dhcp_exhaust", "dhcp_starve", "30")
+
+
+def segment_alert_without_flood(lab):
+    """공격이 없는데 구간 경보만 오면(오탐) 아무 포트도 막지 않는다."""
+    lab.ping("h1", GW_IP)
+    lab.alert(None, None, attack="mac_flood")
+    return (not [a for a in lab.acts() if a["action"] == "block" and a["ok"]]
+            and lab.ping("h4", H1[0]))
+
+
 SCENARIOS = {
     "forged_reply": (forged_reply, 300),
     "forged_request": (forged_request, 300),
@@ -182,6 +208,9 @@ SCENARIOS = {
     "unblock_port": (unblock_port, 300),
     "unblock_mac_then_stay_free": (unblock_mac_then_stay_free, 300),
     "pre_drop_unblock": (pre_drop_unblock, 300),
+    "segment_mac_flood": (segment_mac_flood, 300),
+    "segment_dhcp_starve": (segment_dhcp_starve, 300),
+    "segment_alert_without_flood": (segment_alert_without_flood, 300),
 }
 
 

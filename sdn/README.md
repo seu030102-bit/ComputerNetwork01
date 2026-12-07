@@ -18,7 +18,7 @@ Mininet 스위치를 OS-Ken이 제어합니다. 경보(`alert`)가 오면 공격
 | 경보 attacker | drop 매칭 | 예 |
 |---|---|---|
 | MAC (+ port) | `eth_src` (+ `in_port`) | arp_spoof, dhcp_rogue, port_scan, syn_flood |
-| port만 (MAC null) | `in_port` | mac_flood, dhcp_starve |
+| port만 (MAC null) | `in_port` | mac_flood, dhcp_starve (경보에 port가 없으면 컨트롤러가 packet_in으로 찾음, `portwatch.py`) |
 | 둘 다 없음 | 차단 안 함 | — |
 
 우선순위 100 (학습 규칙 1·table-miss 0보다 높음). 같은 대상은 10초에 한 번만 설치/기록.
