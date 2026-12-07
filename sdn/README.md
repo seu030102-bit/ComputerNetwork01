@@ -77,6 +77,8 @@ inbox drop은 보통 실패합니다 → 라이브 검증은 위 “실행 (라�
 DHCP ACK로 IP-MAC-포트 대응표를 만들고, 표와 다른 ARP 응답은 포워딩하지 않으며
 `action=pre_drop`을 남깁니다. 사후 차단에는 기본 300초 `hard_timeout`과
 `SDN_ALLOWLIST` 허용 목록이 있습니다.
+게이트웨이·DHCP 서버(`env/hosts.py`의 role)는 허용 목록과 별개로 **사후 차단에서 항상 면제**입니다
+(탐지기가 정상 서버를 잘못 지목해도 망이 멈추지 않게). 사전 차단 ARP 검사는 면제하지 않습니다.
 
 ```bash
 SDN_DHCP_SERVERS=00:00:00:00:00:fd \

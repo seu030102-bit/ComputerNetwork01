@@ -155,6 +155,16 @@ def make_unblock_action(
     )
 
 
+# 사후 차단에서 절대 막지 않는 인프라 역할(게이트웨이·DHCP 서버). 탐지기가 잘못 판정해도
+# (예: AI가 정상 DHCP 서버를 가짜 서버로 봄) 망 전체가 멈추지 않게 한다.
+PROTECTED_ROLES = ("gateway", "dhcp_server")
+
+
+def infra_macs(hosts) -> set[str]:
+    """호스트 목록(role·mac 속성)에서 보호 대상 인프라 MAC(소문자)."""
+    return {h.mac.lower() for h in hosts if h.role in PROTECTED_ROLES}
+
+
 def is_allowlisted(mac: str | None, allow: set[str]) -> bool:
     if not mac or not allow:
         return False

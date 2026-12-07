@@ -198,6 +198,14 @@ def segment_alert_without_flood(lab):
     return (not [a for a in lab.acts() if a["action"] == "block" and a["ok"]]
             and lab.ping("h4", H1[0]))
 
+def infra_not_blocked(lab):
+    """탐지기가 정상 DHCP 서버·게이트웨이를 지목해도(AI 오탐) 차단하지 않는다."""
+    lab.alert("00:00:00:00:00:fd", 6, attack="dhcp_rogue")
+    lab.alert(GW_MAC, 5, attack="arp_spoof")
+    blocks = [a for a in lab.acts() if a["action"] == "block"]
+    return not blocks and lab.flows() == 0 and lab.ping("h1", GW_IP)
+
+
 
 SCENARIOS = {
     "forged_reply": (forged_reply, 300),
@@ -211,6 +219,7 @@ SCENARIOS = {
     "segment_mac_flood": (segment_mac_flood, 300),
     "segment_dhcp_starve": (segment_dhcp_starve, 300),
     "segment_alert_without_flood": (segment_alert_without_flood, 300),
+    "infra_not_blocked": (infra_not_blocked, 300),
 }
 
 

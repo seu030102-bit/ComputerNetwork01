@@ -39,7 +39,7 @@ from sdn.policy import (  # noqa: E402
     DEFAULT_BLOCK_TIMEOUT_SEC, DROP_PRIORITY, PRE_DROP_PRIORITY,
     TO_CONTROLLER_PRIORITY,
     BlockDeduper, block_spec, is_allowlisted, make_block_action,
-    make_pre_drop_action, make_unblock_action,
+    infra_macs, make_pre_drop_action, make_unblock_action,
 )
 
 
@@ -73,6 +73,8 @@ class L2Switch(app_manager.OSKenApp):
         self._actions_path = _default_actions()
         self._actions_fh = None
         self._allow = _parse_mac_set("SDN_ALLOWLIST")
+        # 사후 차단에서만 면제(사전 차단 ARP 검사는 그대로 받음: 이더넷 발신지 위조 방지)
+        self._protected = infra_macs(HOSTS)
         self._dhcp_servers = _parse_mac_set("SDN_DHCP_SERVERS") or {"00:00:00:00:00:fd"}
         self._block_timeout = float(os.environ.get(
             "SDN_BLOCK_TIMEOUT", str(DEFAULT_BLOCK_TIMEOUT_SEC)))
@@ -306,6 +308,10 @@ class L2Switch(app_manager.OSKenApp):
 
         if is_allowlisted(spec.get("mac"), self._allow):
             self.logger.info("허용목록 — 차단 생략: %s", spec.get("mac"))
+            return None
+        if is_allowlisted(spec.get("mac"), self._protected):
+            self.logger.warning("인프라(게이트웨이·DHCP 서버) — 차단 생략: %s (%s %s)",
+                                spec.get("mac"), alert.get("detector"), alert.get("attack"))
             return None
 
         ts = float(alert.get("ts") or time.time())
