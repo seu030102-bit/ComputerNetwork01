@@ -23,6 +23,7 @@ AiDetector 입니다. 판정 1회 소요 시간과 경보 지연을 재서 ai_ti
   --replay         이미 다 쓰인 특징 파일을 처음부터 판정하고 끝냄 (속도 측정용)
   --model FILE     기본 model/rf.joblib (train.py 를 --tag 없이 돌린 모델)
   --threshold P    공격 확률이 이 값 이상이면 경보 (기본 0.5)
+  --thresholds F   공격 종류별 임계치 JSON (model/tune.py 출력, 예: model/thresholds.json)
   --inbox FILE     경보를 SDN 컨트롤러 inbox에도 추가 (공격자 자동 차단)
   --actions FILE   SDN actions.jsonl. 이미 막힌 대상의 반복 경보는 alerts_ai_suppressed.jsonl 에만
                    (live.py --actions 와 같은 규칙, capture/blocked.py). 기본: --inbox 옆 actions.jsonl
@@ -51,7 +52,7 @@ sys.path.insert(0, str(ROOT))
 
 from capture.follow import follow_many  # noqa: E402
 from common.records import write  # noqa: E402
-from model.infer import AiDetector, known_from_run  # noqa: E402
+from model.infer import AiDetector, known_from_run, load_thresholds  # noqa: E402
 
 
 def stats(xs: list[float]) -> dict:
@@ -162,6 +163,7 @@ class LiveAi:
                 "records": self.records, "alerts": self.alerts,
                 "suppressed": self.suppressed,
                 "threshold": self.det.threshold,
+                "thresholds_per_attack": self.det.thresholds,
                 "decision_ms": stats(self.decision_ms),
                 "explain_ms": stats(self.explain_ms),
                 "alert_delay_ms": stats(self.alert_delay_ms),
@@ -214,7 +216,9 @@ def main() -> int:
     p.add_argument("--runs-dir", default=str(ROOT / "data" / "runs"))
     p.add_argument("--replay", action="store_true", help="다 쓰인 특징을 처음부터 판정하고 끝냄")
     p.add_argument("--model", default=str(ROOT / "model" / "rf.joblib"))
-    p.add_argument("--threshold", type=float, default=0.5)
+    p.add_argument("--threshold", type=float, default=None)
+    p.add_argument("--thresholds", default=None,
+                   help="공격 종류별 임계치 JSON (model/tune.py 출력, 14주차)")
     p.add_argument("--inbox", default=None)
     p.add_argument("--actions", default=None)
     p.add_argument("--no-suppress", action="store_true")
@@ -247,7 +251,10 @@ def main() -> int:
     actions = a.actions or (str(Path(a.inbox).parent / "actions.jsonl") if a.inbox else None)
     if a.no_suppress or a.replay:
         actions = None
-    det = AiDetector(Path(a.model), a.threshold, known_hosts(run_dir), single_thread=True)
+    default, per = load_thresholds(a.thresholds)
+    a.threshold = a.threshold if a.threshold is not None else (default if default is not None else 0.5)
+    det = AiDetector(Path(a.model), a.threshold, known_hosts(run_dir), single_thread=True,
+                     thresholds=per)
     det.warm_up()    # 모델·SHAP 계산기 미리 준비 (첫 판정·첫 경보가 튀지 않게)
     live = LiveAi(run_dir, det, Path(a.inbox) if a.inbox else None,
                   Path(actions) if actions else None, since=started, replay=a.replay)
