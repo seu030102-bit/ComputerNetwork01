@@ -8,8 +8,9 @@ AiDetector 입니다. 판정 1회 소요 시간과 경보 지연을 재서 ai_ti
     # 터미널 1: 실시간 캡처 + 규칙 (P2)
     sudo PYTHONPATH=$PWD python3 capture/live.py --auto --rules
     # 터미널 2: 실시간 AI (터미널 1과 같은 때 띄움. 실험 폴더를 root가 만들므로 sudo 필요,
-    #          끝나면 만든 파일은 원래 사용자 소유로 돌려줌)
-    sudo PYTHONPATH=$PWD ~/.venvs/cn/bin/python3 model/live_infer.py --auto
+    #          끝나면 만든 파일은 원래 사용자 소유로 돌려줌. SHAP 근거를 원하면 python3 대신
+    #          shap을 설치한 가상환경의 python, model/README.md "사용")
+    sudo PYTHONPATH=$PWD python3 model/live_infer.py --auto
     # 터미널 3: 실험
     sudo python3 env/run.py arp_spoof
 
