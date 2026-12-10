@@ -12,6 +12,127 @@ python3 capture/extract.py data/runs/<run_id>
 python3 common/records.py check data/runs/<run_id>
 ```
 
+## 14주차: 공개용 캡처 정리 · ☆ 경보 앞뒤 패킷 pcap
+
+| 파일 | 하는 일 |
+|---|---|
+| `publish.py` | 개인정보를 뺀 공개용 데이터셋 (`data/public/lab-v1/`, `--tar`면 압축본 + SHA256SUMS) |
+| `clip.py` | 경보마다 앞뒤 패킷을 `alert_pcaps/<alert_id>.pcap`으로 (오프라인). 실시간은 `live.py --clip` |
+| `pcapio.py` | 표준 라이브러리만 쓰는 pcap 읽기/쓰기 (scapy보다 수십 배 빠름) |
+
+### 공개용 캡처 (`publish.py`)
+
+```bash
+python3 capture/publish.py --all --tar      # → data/public/lab-v1/, data/public/lab-v1.tar.gz
+```
+
+원본 pcap을 훑어 보니 실험망이라도 **공개하면 안 되는 내용**이 있었습니다:
+gw 웹서버가 저장소 폴더를 서빙해서 HTTP 응답 1,674개에 **실험 PC의 폴더 목록**이 들어 있었고,
+서버·클라이언트 프로그램 버전, iperf 제어 JSON도 있었습니다.
+
+| 정리 | 방법 |
+|---|---|
+| TCP/UDP 페이로드 | **같은 길이의 0**으로 → 패킷 수·바이트 수 특징이 원본과 같음 |
+| DNS·DHCP | 특징 계산에 필요해서 남김 (DNS 이름은 실험용 `*.lab.test`뿐). DHCP 호스트 이름류 옵션(12, 15, 60, 81)은 가림 |
+| 실험망 밖 IPv4 주소 | 192.0.2.0/24로 일관되게 바꿈 (지금 데이터엔 없음) |
+| 체크섬 | IP·TCP·UDP·ICMP 다시 계산. 원본은 veth 체크섬 오프로드로 TCP/UDP 체크섬이 많이 틀려 있었는데 공개본은 전부 맞음 |
+| 텍스트 파일 | 홈 경로·사용자 이름·PC 이름 가림 |
+
+검증 결과 (2026-12-01, w11_lab 21개 실험, `datasets/public_audit.md`):
+
+- 공개본 pcap으로 특징을 다시 뽑으면 **21개 실험 모두 원본 특징과 완전히 같음**
+- 원본에 있던 문자열(폴더 목록, `SimpleHTTP`, `Wget`, `Host:`, iperf `client_version` …) 공개본에서 **0건**
+- 압축본 6.0MB (원본 pcap 421MB) → `datasets/lab-v1_public.tar.gz`
+
+### ☆ 경보 앞뒤 패킷 pcap
+
+```bash
+# 실시간: 경보가 나면 근거 창 시작 5초 전 ~ 경보 5초 뒤 패킷을 저장
+sudo PYTHONPATH=$PWD python3 capture/live.py --auto --rules --clip [--pre 5 --post 5]
+# 오프라인: 끝난 실험의 경보(alerts*.jsonl 전부)
+python3 capture/clip.py data/runs/<run_id>
+```
+
+→ `<실험 폴더>/alert_pcaps/<alert_id>.pcap` + 목록 `alert_pcaps/index.jsonl` (data-format 2.6).
+**P5**: 대시보드에서 경보 옆에 `index.jsonl`의 `file`로 내려받기 링크를 달면 됩니다. Wireshark로 바로 열림.
+
+실시간은 최근 약 17초치 패킷을 메모리(최대 256MB)에 들고 있다가 경보 뒤 5초가 지나면 파일로 씁니다.
+검증: arp_spoof·mac_flood·syn_flood 실험에서 경보마다 pcap 생성(810~1,380패킷, 11~15초), 공격 패킷 포함 확인.
+
+## 13주차: 특징 정리 · 캡처 처리 속도 · 차단된 대상 경보 억제
+
+| 파일 | 하는 일 |
+|---|---|
+| [`FEATURES.md`](FEATURES.md) | **특징 사전** + 특징별 정상/공격 분리도 표 + 정리 결과 |
+| `feature_stats.py` | 데이터셋 CSV → FEATURES.md 분리도 표 다시 만들기 |
+| `fastparse.py` | scapy 대신 필요한 헤더만 직접 읽는 파서 (scapy와 같은 판단) |
+| `bench.py` | 처리 속도 측정 (`offline`: 단계별 pps, `live`: veth + tcpreplay로 속도 올려가며 누락 측정) |
+| `blocked.py` | SDN actions.jsonl을 따라 읽어 이미 막힌 대상 추적 (`live.py --actions`) |
+
+### 특징 정리 (자세히는 [FEATURES.md](FEATURES.md))
+
+- **버그 수정**: DHCP ACK의 IP를 ACK를 **보낸 서버 MAC**에 묶고 있었음 → 클라이언트 MAC(`chaddr`)으로,
+  정상 DHCP 서버의 ACK만 믿도록 (P4 `sdn/binding.py`와 같은 규칙). 지금 데이터엔 ACK가 0건이라 기존 특징은 그대로(재추출 바이트 동일).
+- 공격마다 분리도 1.00에 가까운 특징이 최소 하나 있음 → 규칙 R1~R7이 고른 특징과 일치.
+- mac_flood는 feat_host로는 안 잡힘(가짜 MAC이 흩어짐) → feat_seg 전용. `arp_grat`, `dhcp_ack`는 지금 데이터에서 항상 0.
+- dhcp_starve 동안 **정상 DHCP 서버가 OFFER를 초당 540개**까지 보냄(정상 라벨) → `dhcp_offer`만 보면 오판, "정상 서버 아님" 조건 필요.
+
+### 캡처 처리 속도 (`bench.py`, 2026-12-01 WSL)
+
+scapy로 패킷을 해석하던 12주차 방식은 **초당 2,800~3,700개**가 한계였고, 실험망 최대
+**4,184 pps**(port_scan 순간)보다 느렸습니다(커널 버퍼 64MB가 버텨 줬을 뿐). 해석을 `fastparse.py`로 바꿈:
+
+| 처리 (오프라인, 패킷 5만 개) | normal | mac_flood |
+|---|---|---|
+| scapy 해석만 (예전 방식 상한) | 5,401 pps | 5,957 pps |
+| **새 파서 + 특징 계산** | **73,259 pps (×14)** | **65,002 pps (×11)** |
+
+실시간 경로 전체(원시 소켓 → 파서 → 특징 → 규칙 판정), veth에 tcpreplay로 6초씩:
+
+| 보낸 속도 | normal 표본 | mac_flood 표본 | `--clip` 켬 (normal / mac_flood) |
+|---|---|---|---|
+| 10,000 pps | ✅ 누락 0 | ✅ | ✅ / ✅ |
+| 20,000 pps | ✅ | ✅ | ✅ / ✅ |
+| 40,000 pps | ✅ | ❌ 지연 버림 27% | ❌ / ❌ |
+| 60,000 pps | ❌ 지연 버림 0.7% | ❌ | – |
+
+→ **실험망 최대의 5~10배 여유.** 특징 기록 지연은 속도와 상관없이 중앙값 310~370ms(창 끝 후 기다림 0.3초 포함).
+
+- 21개 실험을 새 파서로 다시 추출 → 특징 파일 42개 **바이트 단위로 동일**, 전체 재추출 7.7초(예전엔 수 분).
+- 실시간 ↔ 오프라인 일치 재확인(arp_spoof): ARP 충돌 1초 창 29/29, 5초 창 7/7, 잘못된 경보 0, 탐지 1.54초.
+- `live.py`는 scapy 스니퍼 대신 AF_PACKET 원시 소켓 + 커널 수신 시각(SO_TIMESTAMPNS)을 씀 → 처리가 밀려도 패킷이 맞는 창에 들어감.
+
+```bash
+python3 capture/bench.py offline
+sudo PYTHONPATH=$PWD python3 capture/bench.py live [--rates 5000,20000,40000] [--clip]
+```
+
+### 이미 차단된 대상 경보 억제 (P4 제안)
+
+```bash
+sudo PYTHONPATH=$PWD python3 capture/live.py --auto --rules --inbox data/sdn/inbox.jsonl
+#   --inbox를 주면 같은 폴더의 actions.jsonl을 자동으로 따라 읽음 (--actions로 직접 지정, --no-suppress로 끔)
+```
+
+| action | 억제하는 경보 | 언제까지 |
+|---|---|---|
+| block (MAC) | 그 MAC의 모든 공격 | `expires_ts` (null이면 unblock까지) |
+| block (포트만) | 그 포트의 모든 공격 | 〃 |
+| pre_drop | 그 MAC의 **arp_spoof만** (ARP만 버리므로) | `expires_ts`, null이면 + `SDN_BLOCK_TIMEOUT`(300초) |
+| unblock | 억제 해제 | – |
+
+- 같은 (공격자, 공격)으로 이미 경보를 냈으면 → 억제하고 `alerts_suppressed.jsonl`에만 남김.
+- **탐지보다 차단이 먼저**(사전 차단)였으면 → 첫 경보 1개는 `alerts_rule.jsonl`에 기록(`evidence.already_blocked`), SDN으로는 안 보냄.
+  다 억제하면 대시보드에 공격이 안 보이고 P5 평가에서 탐지 실패로 세기 때문.
+
+검증 (P4 `p4/pre-block` 컨트롤러 + 실험, 2026-12-01):
+
+| 시나리오 | 차단 | 경보 | 억제 |
+|---|---|---|---|
+| arp_spoof | pre_drop +0.52~0.78초 | +1.54초 1개 (`already_blocked`, inbox 0줄) | 3개 |
+| syn_flood | block +4.08초 (경보 +3.95초 → 130ms 뒤) | 1개 | 2개 |
+| mac_flood | 없음 (경보 공격자 포트가 null → P4가 막을 대상이 없음) | 2개 | 0 |
+
 ## 12주차: 실시간 스트리밍 캡처 → 탐지기 전달
 
 | 파일 | 하는 일 |
@@ -65,7 +186,7 @@ for rec in follow_many([run_dir / "features_1s.jsonl", run_dir / "features_5s.js
 | 특징 기록 지연 | 창 끝 후 중앙값 약 350ms (기다림 0.3초 포함), 최대 400ms |
 
 참고: 미러 포트는 스위치가 drop하기 **전** 패킷을 복사하므로, 차단 뒤에도 공격자 패킷이 캡처되고
-같은 경보가 10초마다 다시 납니다. 차단 후 경보를 묶는 처리는 P4/P5에서 정하면 됩니다.
+같은 경보가 10초마다 다시 납니다. → 13주차에 `--actions`로 해결(아래).
 
 ## 11주차: 데이터 수집·라벨링
 

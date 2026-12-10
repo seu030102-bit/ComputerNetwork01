@@ -164,6 +164,9 @@ def _seg_alert(r: dict, dedup: Deduper):
                        evidence={"dhcp_discover": discover,
                                  "dhcp_chaddrs": chaddrs,
                                  "new_src_macs": new_macs})
+        # DHCP 고갈 신호가 있는데 중복 억제 중이면 여기서 끝낸다. 아래 R3으로 내려가면
+        # 같은 공격이 10초 뒤 mac_flood 경보로 한 번 더 나가 오탐이 된다.
+        return None
 
     # R3: MAC 플러딩 (DHCP 고갈 신호가 없을 때만)
     if r.get("win") == 1 and new_macs >= MAC_FLOOD_NEW_MACS:

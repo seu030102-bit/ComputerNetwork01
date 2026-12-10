@@ -77,6 +77,17 @@ class TestSegRules(unittest.TestCase):
     def test_dhcp_starve_by_discover(self):
         self.assertEqual(seg_attack(seg(dhcp_discover=20)), "dhcp_starve")
 
+    def test_dhcp_starve_suppressed_does_not_become_mac_flood(self):
+        # 12/7 재현: 10초 중복 억제 중인 dhcp_starve 창이 mac_flood 경보로 새면 오탐
+        dd = detect.Deduper()
+        rec = seg(dhcp_discover=30, dhcp_chaddrs=11, new_src_macs=17, src_macs=17)
+        self.assertEqual(detect._seg_alert(rec, dd)["attack"], "dhcp_starve")
+        later = {**rec, "ts": rec["ts"] + 5}
+        self.assertIsNone(detect._seg_alert(later, dd))
+        # 10초 뒤에는 다시 dhcp_starve로 경보
+        much_later = {**rec, "ts": rec["ts"] + 11}
+        self.assertEqual(detect._seg_alert(much_later, dd)["attack"], "dhcp_starve")
+
     def test_dhcp_starve_wins_over_mac_flood(self):
         # 가짜 chaddr DISCOVER는 새 MAC도 늘리므로 고갈로 판정해야 함
         rec = seg(dhcp_discover=27, dhcp_chaddrs=9, new_src_macs=20)

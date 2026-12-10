@@ -31,12 +31,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.records import write  # noqa: E402
-from sdn.binding import BindingTable  # noqa: E402
+from env.hosts import HOSTS  # noqa: E402
+from sdn.binding import BindingTable, normalize_chaddr  # noqa: E402
 from sdn.inbox import read_new_records  # noqa: E402
+from sdn.portwatch import SEGMENT_ATTACKS, PortWatch, with_port  # noqa: E402
 from sdn.policy import (  # noqa: E402
     DEFAULT_BLOCK_TIMEOUT_SEC, DROP_PRIORITY, PRE_DROP_PRIORITY,
+    TO_CONTROLLER_PRIORITY,
     BlockDeduper, block_spec, is_allowlisted, make_block_action,
-    make_pre_drop_action, make_unblock_action,
+    infra_macs, make_pre_drop_action, make_unblock_action,
 )
 
 
@@ -60,17 +63,26 @@ class L2Switch(app_manager.OSKenApp):
         super().__init__(*args, **kwargs)
         self.mac_to_port = {}       # dpid -> {mac: port}
         self.datapaths = {}         # dpid -> datapath
-        self._blocked = set()       # (dpid, mac|None, port|None)
+        self._blocked = {}          # (dpid, mac|None, port|None) -> 만료 시각(0=영구)
+        self._pre_blocked = {}      # (dpid, mac, port) -> 만료 시각 (pre_drop ARP 흐름)
+        self._pre_ips = {}          # mac -> 그 MAC이 충돌을 낸 IP들 (해제 때 잘못 배운 표 정리)
         self._dedup = BlockDeduper()
+        self.portwatch = PortWatch(known_macs=[h.mac for h in HOSTS])
         self._pre_dedup = BlockDeduper()
         self._inbox = _default_inbox()
         self._actions_path = _default_actions()
         self._actions_fh = None
         self._allow = _parse_mac_set("SDN_ALLOWLIST")
+        # 사후 차단에서만 면제(사전 차단 ARP 검사는 그대로 받음: 이더넷 발신지 위조 방지)
+        self._protected = infra_macs(HOSTS)
         self._dhcp_servers = _parse_mac_set("SDN_DHCP_SERVERS") or {"00:00:00:00:00:fd"}
         self._block_timeout = float(os.environ.get(
             "SDN_BLOCK_TIMEOUT", str(DEFAULT_BLOCK_TIMEOUT_SEC)))
         self.bindings = BindingTable(legit_dhcp=self._dhcp_servers)
+        # 게이트웨이·DHCP 서버는 MAC뿐 아니라 포트까지 미리 등록 (공격자가 먼저 주장해도 충돌)
+        for h in HOSTS:
+            if h.role in ("gateway", "dhcp_server"):
+                self.bindings.set_binding(h.ip, h.mac, h.port, source="static")
         self._stop = threading.Event()
         self._watcher = threading.Thread(target=self._watch_inbox, daemon=True)
         self._watcher.start()
@@ -107,6 +119,13 @@ class L2Switch(app_manager.OSKenApp):
         match = parser.OFPMatch()
         actions = [parser.OFPActionOutput(ofp.OFPP_CONTROLLER, ofp.OFPCML_NO_BUFFER)]
         self.add_flow(dp, 0, match, actions)
+        # ARP·DHCP는 학습 전달 흐름이 생긴 뒤에도 항상 컨트롤러가 봐야 사전 차단이 동작한다.
+        # (학습 흐름 1 < 이 흐름 5 < 사후 차단 100 < pre_drop 110)
+        to_ctrl = [parser.OFPActionOutput(ofp.OFPP_CONTROLLER, ofp.OFPCML_NO_BUFFER)]
+        self.add_flow(dp, TO_CONTROLLER_PRIORITY, parser.OFPMatch(eth_type=0x0806), to_ctrl)
+        for port in (67, 68):
+            self.add_flow(dp, TO_CONTROLLER_PRIORITY, parser.OFPMatch(
+                eth_type=0x0800, ip_proto=17, udp_dst=port), to_ctrl)
         self.logger.info("switch %s 연결됨", dp.id)
 
     @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
@@ -129,6 +148,7 @@ class L2Switch(app_manager.OSKenApp):
         if self._handle_arp_pre_drop(dp, pkt, src, in_port):
             return  # 패킷 버림
 
+        self.portwatch.seen(time.time(), dp.id, in_port, src)
         self.mac_to_port.setdefault(dp.id, {})
         self.mac_to_port[dp.id][src] = in_port
 
@@ -147,15 +167,18 @@ class L2Switch(app_manager.OSKenApp):
             datapath=dp, buffer_id=msg.buffer_id, in_port=in_port,
             actions=actions, data=data))
 
+    def _expire(self, now: float | None = None) -> None:
+        """만료된 차단 기록 제거. 스위치의 drop 흐름은 hard_timeout으로 같이 사라진다."""
+        now = time.time() if now is None else now
+        for table in (self._blocked, self._pre_blocked):
+            for k in [k for k, exp in table.items() if exp and exp <= now]:
+                del table[k]
+
     def _is_blocked(self, dpid, mac, in_port) -> bool:
+        self._expire()
         mac = (mac or "").lower()
-        if (dpid, mac, None) in self._blocked:
-            return True
-        if (dpid, None, in_port) in self._blocked:
-            return True
-        if (dpid, mac, in_port) in self._blocked:
-            return True
-        return False
+        return any(k in self._blocked for k in (
+            (dpid, mac, None), (dpid, None, in_port), (dpid, mac, in_port)))
 
     # ── ★ 사전 차단 ────────────────────────────────────────────
 
@@ -188,12 +211,12 @@ class L2Switch(app_manager.OSKenApp):
             yi = getattr(dhcp_p, "yiaddr", None) or "0.0.0.0"
             if isinstance(yi, (bytes, bytearray)):
                 yi = ".".join(str(b) for b in yi)
-            chaddr = getattr(dhcp_p, "chaddr", None)
-            client_mac = src_mac
-            if isinstance(chaddr, (bytes, bytearray)) and len(chaddr) >= 6:
-                client_mac = ":".join(f"{b:02x}" for b in chaddr[:6])
+            client_mac = normalize_chaddr(getattr(dhcp_p, "chaddr", None))
+            if not client_mac:
+                return False                  # 클라이언트를 모르면 서버 MAC을 묶지 않는다
+            # ACK는 서버 포트에서 들어오므로 클라이언트 포트는 모름 → 첫 ARP에서 채운다
             b = self.bindings.learn_dhcp_ack(
-                str(yi), client_mac, in_port, server_mac=src_mac.lower())
+                str(yi), client_mac, None, server_mac=src_mac.lower())
             if b:
                 self.logger.info("binding DHCP ACK %s -> %s port=%s",
                                  b.ip, b.mac, b.port)
@@ -203,35 +226,51 @@ class L2Switch(app_manager.OSKenApp):
         return False
 
     def _handle_arp_pre_drop(self, dp, pkt, src_mac: str, in_port: int) -> bool:
-        """충돌 ARP면 drop flow + pre_drop 기록 후 True(포워딩 금지)."""
+        """충돌 ARP(요청·응답 모두)면 drop flow + pre_drop 기록 후 True(포워딩 금지).
+
+        판정과 drop은 ARP 본문이 아니라 실제 이더넷 발신 MAC(src_mac)과 in_port를 기준으로 한다.
+        이더넷 발신 MAC과 ARP 본문 발신 MAC이 다르면 위조로 보고 이더넷 쪽(진짜 발신자)을 막는다.
+        """
         arp_p = pkt.get_protocol(arp_mod.arp)
-        if arp_p is None or arp_p.opcode != arp_mod.ARP_REPLY:
+        if arp_p is None or arp_p.opcode not in (arp_mod.ARP_REQUEST, arp_mod.ARP_REPLY):
             return False
         ip = arp_p.src_ip
-        mac = (arp_p.src_mac or src_mac).lower()
-        if is_allowlisted(mac, self._allow):
-            self.bindings.observe_arp_reply(ip, mac, in_port)
+        if not ip or ip == "0.0.0.0":
+            return False                    # ARP probe(발신 IP 없음)는 주장이 아님
+        real = src_mac.lower()
+        body = (arp_p.src_mac or src_mac).lower()
+        if is_allowlisted(real, self._allow):
+            self.bindings.observe_arp_reply(ip, real, in_port)
             return False
 
-        result = self.bindings.observe_arp_reply(ip, mac, in_port)
+        if body != real:
+            result, bound = "conflict", self.bindings.get(ip)
+            why = f"ARP 본문 MAC {body} != 이더넷 발신 {real}"
+        else:
+            result = self.bindings.observe_arp_reply(ip, real, in_port)
+            bound = self.bindings.get(ip)
+            why = None
         if result != "conflict":
             return False
 
-        bound = self.bindings.get(ip)
         bound_mac = bound.mac if bound else "?"
         ts = time.time()
+        mac = real
+        self._pre_ips.setdefault(mac, set()).add(ip)
         key = ("pre", dp.id, ip, mac)
         if not self._pre_dedup.allow(key, ts):
             return True  # 이미 처리 — 계속 버림
 
         t0 = time.time()
+        err = None
         try:
-            match = dp.ofproto_parser.OFPMatch(eth_src=mac, eth_type=0x0806)
+            match = dp.ofproto_parser.OFPMatch(
+                in_port=in_port, eth_src=mac, eth_type=0x0806)
             timeout = int(self._block_timeout) if self._block_timeout > 0 else 0
             self.add_drop_flow(dp, match, hard_timeout=timeout,
                                priority=PRE_DROP_PRIORITY)
+            self._pre_blocked[(dp.id, mac, in_port)] = ts + timeout if timeout else 0
             ok = True
-            err = None
         except Exception as exc:  # noqa: BLE001
             ok = False
             err = str(exc)
@@ -241,6 +280,8 @@ class L2Switch(app_manager.OSKenApp):
         act = make_pre_drop_action(
             ip=ip, mac=mac, port=in_port, bound_mac=bound_mac,
             ok=ok, install_ms=install_ms, ts=ts)
+        if why:
+            act["reason"] = act["reason"] + f" ({why})"
         if err:
             act["reason"] = act["reason"] + f" ({err})"
         self._write_action(act)
@@ -250,6 +291,15 @@ class L2Switch(app_manager.OSKenApp):
     # ── 사후 차단 ───────────────────────────────────────────────
 
     def block_from_alert(self, alert: dict) -> dict | None:
+        if alert.get("attack") in SEGMENT_ATTACKS:
+            # 구간 경보는 포트가 비어 있다 → packet_in으로 본 실제 입구 포트로 채움
+            atk = alert.get("attacker") or {}
+            dpid = int(atk["sw"][1:]) if str(atk.get("sw") or "").startswith("s")                 and str(atk["sw"])[1:].isdigit() else 1
+            port = self.portwatch.suspect(time.time(), dpid)
+            if port is None and atk.get("port") is None:
+                self.logger.warning("구간 경보 %s: 위조 MAC 집중 포트를 못 찾음",
+                                    alert.get("alert_id"))
+            alert = with_port(alert, port)
         spec = block_spec(alert)
         if spec is None:
             self.logger.warning("차단 불가(대상 MAC/포트 없음): %s",
@@ -258,6 +308,10 @@ class L2Switch(app_manager.OSKenApp):
 
         if is_allowlisted(spec.get("mac"), self._allow):
             self.logger.info("허용목록 — 차단 생략: %s", spec.get("mac"))
+            return None
+        if is_allowlisted(spec.get("mac"), self._protected):
+            self.logger.warning("인프라(게이트웨이·DHCP 서버) — 차단 생략: %s (%s %s)",
+                                spec.get("mac"), alert.get("detector"), alert.get("attack"))
             return None
 
         ts = float(alert.get("ts") or time.time())
@@ -284,7 +338,7 @@ class L2Switch(app_manager.OSKenApp):
                     key = (dpid, None, spec["port"])
                 else:
                     key = (dpid, spec["mac"], spec["port"])
-                self._blocked.add(key)
+                self._blocked[key] = time.time() + timeout if timeout else 0
                 ok = True
             except Exception as exc:  # noqa: BLE001
                 err = str(exc)
@@ -319,7 +373,7 @@ class L2Switch(app_manager.OSKenApp):
 
     def unblock(self, *, mac: str | None = None, port: int | None = None,
                 reason: str = "admin unblock", dpid: int = 1) -> dict:
-        """drop 흐름 삭제 + blocked 집합에서 제거 + unblock action."""
+        """차단 해제: 해당 MAC/포트의 drop·pre_drop 흐름 삭제, 차단표·중복 기록·잘못 배운 표 정리."""
         mac = mac.lower() if mac else None
         dp = self.datapaths.get(dpid)
         t0 = time.time()
@@ -329,20 +383,27 @@ class L2Switch(app_manager.OSKenApp):
             err = f"switch dpid={dpid} 미연결"
         else:
             try:
-                self._delete_drop(dp, mac=mac, port=port)
-                # 관련 키 제거
-                drop = set()
-                for key in self._blocked:
-                    k_dpid, k_mac, k_port = key
-                    if k_dpid != dpid:
-                        continue
-                    if mac and k_mac == mac:
-                        drop.add(key)
-                    if port is not None and k_port == port and k_mac is None:
-                        drop.add(key)
-                    if mac and port is not None and key == (dpid, mac, port):
-                        drop.add(key)
-                self._blocked -= drop
+                def hit(k_mac, k_port):
+                    # MAC을 주면 그 MAC의 모든 차단, 포트를 주면 그 포트의 모든 차단
+                    return ((mac is not None and k_mac == mac)
+                            or (port is not None and k_port == port))
+                gone = [k for k in self._blocked if k[0] == dpid and hit(k[1], k[2])]
+                pre_gone = [k for k in self._pre_blocked if k[0] == dpid and hit(k[1], k[2])]
+                for k in gone:
+                    self._delete_drop(dp, mac=k[1], port=k[2], priority=DROP_PRIORITY)
+                    del self._blocked[k]
+                for k in pre_gone:
+                    self._delete_drop(dp, mac=k[1], port=k[2], priority=PRE_DROP_PRIORITY,
+                                      arp=True)
+                    del self._pre_blocked[k]
+                # 같은 대상이 곧바로 다시 막히지 않게 중복 기록과 잘못 배운 대응표를 정리
+                macs = {k[1] for k in gone + pre_gone if k[1]} | ({mac} if mac else set())
+                self._dedup.forget(lambda k: k[1] in macs or (port is not None and k[2] == port))
+                self._pre_dedup.forget(lambda k: k[3] in macs)
+                ips = set()
+                for m in macs:
+                    ips |= self._pre_ips.pop(m, set())
+                self.bindings.forget_learned(ips)
                 ok = True
             except Exception as exc:  # noqa: BLE001
                 err = str(exc)
@@ -356,22 +417,23 @@ class L2Switch(app_manager.OSKenApp):
         self.logger.info("unblock ok=%s mac=%s port=%s", ok, mac, port)
         return act
 
-    def _delete_drop(self, dp, *, mac: str | None, port: int | None) -> None:
+    def _delete_drop(self, dp, *, mac: str | None, port: int | None,
+                     priority: int = DROP_PRIORITY, arp: bool = False) -> None:
+        """설치할 때와 같은 match·우선순위의 흐름을 정확히(strict) 삭제."""
         ofp, parser = dp.ofproto, dp.ofproto_parser
         kw = {}
         if mac:
             kw["eth_src"] = mac
-        if port is not None and not mac:
+        if port is not None:
             kw["in_port"] = int(port)
-        if mac and port is not None:
-            kw["in_port"] = int(port)
+        if arp:
+            kw["eth_type"] = 0x0806
         if not kw:
             return
-        match = parser.OFPMatch(**kw)
         dp.send_msg(parser.OFPFlowMod(
-            datapath=dp, command=ofp.OFPFC_DELETE,
+            datapath=dp, command=ofp.OFPFC_DELETE_STRICT, priority=priority,
             out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
-            match=match))
+            match=parser.OFPMatch(**kw)))
 
     # ── inbox tail ─────────────────────────────────────────────
 
@@ -382,6 +444,7 @@ class L2Switch(app_manager.OSKenApp):
         offset = path.stat().st_size
         while not self._stop.is_set():
             try:
+                self._expire()
                 offset, recs = read_new_records(path, offset)
                 for rec in recs:
                     if rec.get("cmd") == "unblock":

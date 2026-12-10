@@ -10,6 +10,7 @@ from __future__ import annotations
 from common.records import endpoint, make, now
 
 # OpenFlow 우선순위: table-miss=0, L2 학습=1, 차단은 그보다 높음
+TO_CONTROLLER_PRIORITY = 5   # ARP·DHCP는 항상 컨트롤러로 (학습 흐름보다 높게)
 DROP_PRIORITY = 100
 PRE_DROP_PRIORITY = 110  # 사전 차단(ARP)이 사후 차단보다 우선
 DEDUP_SEC = 10.0
@@ -154,6 +155,16 @@ def make_unblock_action(
     )
 
 
+# 사후 차단에서 절대 막지 않는 인프라 역할(게이트웨이·DHCP 서버). 탐지기가 잘못 판정해도
+# (예: AI가 정상 DHCP 서버를 가짜 서버로 봄) 망 전체가 멈추지 않게 한다.
+PROTECTED_ROLES = ("gateway", "dhcp_server")
+
+
+def infra_macs(hosts) -> set[str]:
+    """호스트 목록(role·mac 속성)에서 보호 대상 인프라 MAC(소문자)."""
+    return {h.mac.lower() for h in hosts if h.role in PROTECTED_ROLES}
+
+
 def is_allowlisted(mac: str | None, allow: set[str]) -> bool:
     if not mac or not allow:
         return False
@@ -179,3 +190,10 @@ class BlockDeduper:
             return False
         self._last[key] = ts
         return True
+
+    def forget(self, match) -> int:
+        """match(key)가 True인 기록을 지움(차단 해제 뒤 다시 차단할 수 있게)."""
+        gone = [k for k in self._last if match(k)]
+        for k in gone:
+            del self._last[k]
+        return len(gone)

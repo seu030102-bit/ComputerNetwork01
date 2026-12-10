@@ -13,7 +13,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 1. 격리된 가상 LAN(VM, Mininet)에서 **ARP 스푸핑부터** 재현하고, 이후 가짜 DHCP 서버, 웹(DNS·HTTP) 공격으로 단계적으로 넓힙니다.
 2. Scapy로 패킷을 실시간 캡처하고 ARP, DHCP, 플로우 특징을 추출합니다.
 3. **규칙 기반 탐지기**와 **AI 모델**(공개 데이터셋 Kitsune Network Attack으로 학습하고, 실험망 데이터로 추가 학습)로 공격을 판정합니다.
-4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(Ryu)가 공격자 포트를 자동으로 차단**합니다.
+4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(OS-Ken)가 공격자 포트를 자동으로 차단**합니다.
 5. 규칙, AI, 혼합 방식의 탐지율, 오탐률, 탐지 시간을 비교합니다.
 
 ## 탐지 대상 공격
@@ -51,11 +51,15 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 ├── capture/         패킷 캡처, 특징 추출                       (김욱)
 ├── model/           AI 모델 학습·평가·추론                     (최대환)
 ├── rules/           규칙 기반 탐지기                           (송정훈)
-├── sdn/             Ryu 컨트롤러, 자동 차단                    (송정훈)
+├── sdn/             OS-Ken 컨트롤러, 자동 차단                 (송정훈)
 ├── dashboard/       Streamlit 대시보드, 알림                   (박상언)
 ├── eval/            비교 실험 스크립트, 결과                   (박상언)
 └── docs/            모듈 간 데이터 형식, 회의록, 보고서
 ```
+
+처음 실행할 때는 [`env/README.md`](env/README.md)의 환경 세팅 → [`CHECK.md`](CHECK.md)의 동작 확인
+순서로 따라 하세요. 시연은 [`docs/demo.md`](docs/demo.md), 코드 동결은
+[`docs/freeze.md`](docs/freeze.md)를 봅니다.
 
 모듈끼리 주고받는 데이터는 모두 [`docs/data-format.md`](docs/data-format.md) 형식을 따릅니다.
 파일을 넘기기 전에 `python common/records.py check <파일 또는 폴더>`로 검사합니다.
@@ -76,7 +80,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 
 | 우선순위 | 기능 | 내용 | 담당 |
 |---|---|---|---|
-| 필수 | ★ 사전 차단 | Ryu가 DHCP 응답으로 IP-MAC-포트 대응표를 만들고, 표와 맞지 않는 ARP를 미리 버림 (DHCP Snooping, DAI 방식) | 송정훈 |
+| 필수 | ★ 사전 차단 | OS-Ken 컨트롤러가 DHCP 응답으로 IP-MAC-포트 대응표를 만들고, 표와 맞지 않는 ARP를 미리 버림 (DHCP Snooping, DAI 방식) | 송정훈 |
 | 필수 | ★ 회피 공격 실험 | 탐지를 피하려는 공격(느린 ARP 스푸핑, 느린 포트 스캔, 저속 SYN flood, 정상 트래픽에 섞은 공격)을 규칙과 AI가 각각 잡는지 비교 | 조현성, 최대환 |
 | 필수 | ★ 대응 시간 측정 | 공격 시작 → 탐지 → 차단 완료까지 걸린 시간 측정 | 박상언 |
 | 선택 | ☆ 경보 패킷 저장 | 경보 앞뒤 몇 초의 패킷을 pcap으로 저장하고 대시보드에서 내려받기 | 김욱 |
@@ -162,7 +166,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 
 ## 기술 스택
 
-Python 3, Scapy, Mininet, Ryu(또는 OS-Ken), scikit-learn, SHAP, Streamlit, Wireshark, Ubuntu VM
+Python 3, Scapy, Mininet, OS-Ken(Ryu 후속), scikit-learn, SHAP, Streamlit, Wireshark, Ubuntu VM
 
 ## 안전 수칙
 
