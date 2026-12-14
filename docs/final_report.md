@@ -43,7 +43,7 @@ mixed-traffic attacks) that stay below rule thresholds.
                                             └──────────────────┬───────────────┘
                                                                │
                               ┌────────────────────────────────▼────────┐
-                              │  sdn/controller.py (Ryu + OpenFlow 1.3) │
+                              │  sdn/l2_switch.py (OS-Ken + OpenFlow 1.3)│
                               │  pre_drop / block / unblock              │
                               └────────────────────────────────┬─────────┘
                                                                │ actions.jsonl
@@ -75,12 +75,13 @@ is **310–370 ms median** (includes the mandatory 0.3-second window-end wait).
 
 <!-- source: capture/README.md, PR #15 -->
 
-### 3.2 Rule-Based Detector (P2)
+### 3.2 Rule-Based Detector (P4)
 
-`rules/detect.py` applies seven threshold rules (R1–R7) covering ARP conflicts,
-gratuitous ARP rates, DHCP discover/offer floods, new-MAC burst, SYN rate, and port
-scan breadth. Each rule fires within 1–2 seconds of attack onset. Rules reliably detect
-standard variants but miss *slow* variants that stay below their thresholds.
+`rules/detect.py` applies seven threshold rules (R1–R7) covering ARP conflicts (R1),
+unsolicited ARP replies (R2), new-MAC burst (R3), DHCP rogue offer (R4), DHCP
+discover/chaddr flood (R5), port scan breadth (R6), and SYN rate (R7). Each rule fires
+within 1–2 seconds of attack onset. Rules reliably detect standard variants but miss
+*slow* variants that stay below their thresholds.
 
 <!-- source: capture/FEATURES.md, docs/w13_collect.md -->
 
@@ -105,11 +106,12 @@ positives at the cost of losing slow-variant coverage (see § 5).
 
 ### 3.5 SDN Controller (P4)
 
-`sdn/controller.py` (Ryu, OpenFlow 1.3) installs flow rules in response to
-`alerts_*.jsonl` records. `pre_drop` rules are installed *proactively* on receipt of
-the first alert; a `block` action is confirmed once the flow is installed.
-`sdn/policy.py` skips blocking when the attacker MAC is unknown (affects mac_flood /
-dhcp_starve where fake MACs are used).
+`sdn/l2_switch.py` (OS-Ken, OpenFlow 1.3) installs flow rules in response to
+`alerts_*.jsonl` records. The controller builds an IP-MAC-port binding table from
+DHCP ACKs (`sdn/binding.py`) and installs `pre_drop` rules that drop ARP packets
+inconsistent with the binding table. A `block` action is confirmed once the drop flow
+is installed. `sdn/policy.py` skips blocking when the attacker MAC is unknown
+(affects mac_flood / dhcp_starve where fake MACs are used).
 
 <!-- source: PR #13 (open), PR #19 (open) -->
 
@@ -132,9 +134,9 @@ message**. Alerts where `evidence.already_blocked = True` are suppressed.
 
 See `docs/final_results.md` Table A for full numbers.
 
-- **w11** (training): 21 runs, 7 attack scenarios, collected 2026-11-21.
+- **w11** (training): 21 runs (6 attacks + normal), collected 2026-11-21.
 - **w13** (evaluation): 146 runs, 14 attack scenarios (10 runs each) + 6 normal runs
-  (60.3 min total), collected 2026-12-01. Includes 7 *slow* or *mixed-traffic* variants
+  (60.3 min total), collected 2026-12-01. Includes 8 *slow* or *mixed-traffic* variants
   absent from the training set.
 
 Label correctness verified with `capture/verify.py`: 0 failures in both datasets
@@ -166,8 +168,8 @@ Implemented in `eval/evaluate.py:classify_alert()` and `eval/response_time.py`.
 See `docs/final_results.md` Table B for the full table.
 Key findings:
 
-- **Standard attacks** (arp_spoof, dhcp_rogue, syn_flood, port_scan, mac_flood): all
-  three detectors achieve 10/10 on the standard variant.
+- **Standard attacks** (arp_spoof, dhcp_rogue, dhcp_starve, syn_flood, port_scan,
+  mac_flood): all three detectors achieve 10/10 on the standard variant.
 - **Slow evasion** (dhcp_starve_slow, mac_flood_slow): rule 0/10, AI **10/10**,
   hybrid **10/10**. The hybrid (OR) absorbs AI coverage.
 - **Undetected** (mixed_attack, port_scan_slow): all detectors 0/10. See § 6.
@@ -183,8 +185,8 @@ Key findings:
 | AI | **20 / 40** |
 | hybrid (OR) | **20 / 40** |
 
-P3 fair comparison (w13, trained without evasion variants):
-rule **58/98**, AI **74/98** (source: PR #18, open).
+P3 fair comparison on 98 attack runs held out from training (rule alone vs AI alone,
+PR #18, unmerged): rule **58/98**, AI **74/98**.
 
 <!-- source: eval/results/w14/NOTES.md, PR #18 (open), PR #21 -->
 
@@ -250,10 +252,10 @@ detection → block gap ≤ 0.2 s for arp_spoof / dhcp_rogue / syn_flood / port_
 
 ### Where Rules Suffice
 
-For the five standard attack classes (arp_spoof through syn_flood), rules achieve 10/10
-detection with 0 FP and 1–1.5 s detection latency. Rules fire immediately from
-per-host feature windows without model loading or threshold tuning. For resource-
-constrained deployments, rules alone may be sufficient.
+For the six standard attack classes (arp_spoof, dhcp_rogue, dhcp_starve, syn_flood,
+port_scan, mac_flood), rules achieve 10/10 detection with 0 FP and 1–1.5 s detection
+latency. Rules fire immediately from per-host feature windows without model loading or
+threshold tuning. For resource-constrained deployments, rules alone may be sufficient.
 
 ### Where AI Is Necessary
 
@@ -264,9 +266,11 @@ at low rate. The hybrid OR detector inherits this coverage automatically.
 
 ### Pre-emptive Blocking
 
-PR #13 / #19 (P4) add a `pre_drop` OpenFlow rule installed on the *first* alert,
-before full block confirmation. This reduces attacker traffic during the
-detection-to-block gap (nominally < 0.2 s in rehearsal).
+PR #13 (P4, unmerged) builds an IP-MAC-port binding table from DHCP ACKs
+(`sdn/binding.py`) and installs `pre_drop` OpenFlow rules that silently drop ARP
+packets inconsistent with the binding table—before any post-hoc block decision.
+PR #19 (P1, unmerged) separately exempts the gateway and DHCP server from post-hoc
+blocking to prevent legitimate infrastructure hosts from being blocked.
 
 ### Limitations
 
@@ -276,27 +280,30 @@ detection-to-block gap (nominally < 0.2 s in rehearsal).
    Source: `docs/w13_collect.md`.
 
 2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
-   For port_scan_slow, attack evidence starts ~30 s after label start, leaving no
-   signal in the feature window. Source: `datasets/w13_verify.md`.
+   For port_scan_slow, traces start ~30 s after the label start
+   (`datasets/w13_verify.md`). mixed_attack is a slow scan hidden in background
+   traffic; features barely separate it from normal (`model/README.md`, PR #18).
 
-3. **Single topology, single attacker**: all 146 w13 runs use h1–h4 on s1 with h4 as
-   attacker. Results cannot be directly generalised to larger or differently structured
-   networks.
+3. **Single topology, single attacker**: all 146 w13 runs use six hosts (h1–h4, gw,
+   dhcp) on one switch s1, with h4 as attacker. Results cannot be directly generalised
+   to larger or differently structured networks.
 
-4. **Small training set**: rf_w11 was trained on 21 runs (7 scenarios). The 7 slow/
-   mixed variants in w13 were unseen at training time; generalisation relies on feature
-   overlap with standard variants.
+4. **Small training set**: rf_w11 was trained on 21 runs (6 attacks + normal). The 8
+   slow/mixed variants in w13 were unseen at training time; generalisation relies on
+   feature overlap with standard variants.
 
 ---
 
 ## 7. Conclusion
 
 We built a complete pipeline—traffic capture, rule detection, RF-based AI detection,
-hybrid merging, SDN blocking, and dashboard—on a Mininet LAN testbed. Against 14
-attack scenarios (146 evaluation runs), the rule detector achieves 58/98 attack
-detections; adding an AI layer raises this to 74/98 (source: PR #18), with the hybrid
-OR detector recovering the missing slow-variant coverage while maintaining zero false
-positives on normal traffic. Detection latency is consistently under 2 seconds for
+hybrid merging, SDN blocking, and dashboard—on a Mininet LAN testbed covering 14
+attack scenarios (146 evaluation runs). In the P3 fair comparison on 98 attack runs
+held out from training, rule alone achieves 58/98 and AI alone 74/98 (PR #18,
+unmerged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
+rule detects 0/40, rising to 20/40 with hybrid OR
+(`eval/results/w14/NOTES.md`). Zero false positives on normal traffic are maintained
+across all three detectors. Detection latency is consistently under 2 seconds for
 standard attacks, and the capture pipeline handles 5–10× the lab network load.
 
 Open problems—fake-MAC blocking, mixed-traffic fingerprinting, and label-offset
@@ -308,10 +315,10 @@ correction—are identified and assigned to team members for the next iteration.
 
 | Member | Role | Key Work |
 |---|---|---|
-| P1 | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
-| P2 | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
-| P3 | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
-| P4 | SDN | Ryu controller, pre_drop, block/unblock, binding table |
+| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
+| P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
+| P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
+| P4 (Jeonghun Song) | SDN | OS-Ken controller, pre_drop, block/unblock, binding table |
 | P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML |
 
 ---
