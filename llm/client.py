@@ -93,9 +93,28 @@ class LlmClient:
         self._timeout = float(os.environ.get("LLM_TIMEOUT_SEC", _DEFAULT_TIMEOUT))
         self._max_retries = int(os.environ.get("LLM_MAX_RETRIES", _DEFAULT_MAX_RETRIES))
         self._max_calls = int(os.environ.get("LLM_MAX_CALLS", _DEFAULT_MAX_CALLS))
-        self._n_calls = 0
         self._log_dir = _log_dir or _DEFAULT_LOG_DIR
         self.messages = _MessagesShim(self)
+
+    def _count_today(self) -> int:
+        """오늘 날짜의 실제 API 호출 수 (cap 항목 제외)."""
+        f = self._log_dir / _LOG_FILE
+        if not f.exists():
+            return 0
+        today = time.strftime("%Y-%m-%d")
+        count = 0
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                rec_date = time.strftime("%Y-%m-%d",
+                                         time.localtime(rec.get("ts", 0)))
+                if rec_date == today and rec.get("error_type") != "cap":
+                    count += 1
+        except (OSError, json.JSONDecodeError):
+            pass
+        return count
 
     def call(self, prompt: str, *, max_tokens: int, purpose: str,
              model: str | None = None,
@@ -113,7 +132,7 @@ class LlmClient:
         """
         use_model = model or self._model
 
-        if self._n_calls >= self._max_calls:
+        if self._count_today() >= self._max_calls:
             self._write_log(ts=time.time(), purpose=purpose, model=use_model,
                             ok=False, error_type="cap",
                             input_tokens=0, output_tokens=0,
@@ -122,8 +141,16 @@ class LlmClient:
                     "latency_ms": 0.0, "model": use_model,
                     "ok": False, "error_type": "cap"}
 
-        self._n_calls += 1
-        import anthropic  # noqa: PLC0415  지연 임포트 (패키지 선택)
+        try:
+            import anthropic  # noqa: PLC0415  지연 임포트 (패키지 선택)
+        except ImportError:
+            self._write_log(ts=time.time(), purpose=purpose, model=use_model,
+                            ok=False, error_type="ImportError",
+                            input_tokens=0, output_tokens=0,
+                            latency_ms=0.0, retries=0)
+            return {"text": "", "input_tokens": 0, "output_tokens": 0,
+                    "latency_ms": 0.0, "model": use_model,
+                    "ok": False, "error_type": "ImportError"}
         ant = anthropic.Anthropic(api_key=self._key, timeout=self._timeout)
         kw: dict = {
             "model": use_model,
@@ -133,7 +160,7 @@ class LlmClient:
         if system:
             kw["system"] = system
 
-        last_exc: BaseException | None = None
+        last_exc: Exception | None = None
         retries = 0
         t0 = time.monotonic()
 
@@ -151,7 +178,7 @@ class LlmClient:
                 return {"text": text, "input_tokens": in_tok, "output_tokens": out_tok,
                         "latency_ms": round(latency_ms, 1), "model": use_model,
                         "ok": True, "error_type": ""}
-            except BaseException as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 if not _retry_on(exc) or attempt >= self._max_retries:
                     break

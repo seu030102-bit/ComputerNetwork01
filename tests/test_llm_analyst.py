@@ -155,6 +155,21 @@ class TestLlmPath(unittest.TestCase):
     def test_system_prompt_forbids_deciding(self):
         self.assertIn("결정하지 말고", analyst._SYSTEM)
 
+    def test_llm_error_type_preserved_in_last_error(self):
+        """_LlmError('AuthenticationError') → LAST_ERROR='AuthenticationError'."""
+        from llm.client import _LlmError
+
+        class _FakeNewClient:
+            class messages:
+                @staticmethod
+                def create(**kw):
+                    raise _LlmError("AuthenticationError")
+
+        analyst.LAST_ERROR = None
+        r = analyst.analyze(alert(), _FakeNewClient())
+        self.assertEqual(r["source"], "template")
+        self.assertEqual(analyst.LAST_ERROR, "AuthenticationError")
+
 
 class TestInvented(unittest.TestCase):
     def test_invented_mac_rejected(self):

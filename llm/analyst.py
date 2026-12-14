@@ -222,9 +222,13 @@ def read_api_key() -> str | None:
 
 
 def make_client():
-    """LlmClient(llm/client.py). 키가 없으면 None."""
+    """LlmClient(llm/client.py). 키나 anthropic 패키지가 없으면 None."""
     key = read_api_key()
     if not key:
+        return None
+    try:
+        import anthropic  # noqa: PLC0415 F401
+    except ImportError:
         return None
     try:
         from llm.client import LlmClient  # noqa: PLC0415
@@ -259,7 +263,7 @@ def analyze(alert: dict, client=None, model: str | None = None, block: dict | No
         got = parse_llm_json(text)
     except Exception as exc:  # noqa: BLE001  네트워크·인증·형식 오류 모두 템플릿으로
         global LAST_ERROR
-        LAST_ERROR = type(exc).__name__
+        LAST_ERROR = getattr(exc, "error_type", None) or type(exc).__name__
         got = None
     if got is None or invented_ids(alert, got):
         return base

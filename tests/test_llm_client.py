@@ -139,6 +139,38 @@ class TestCall(unittest.TestCase):
             self.assertFalse(entries[1]["ok"])
             self.assertEqual(entries[1]["error_type"], "cap")
 
+    def test_cap_shared_across_clients(self):
+        with tempfile.TemporaryDirectory() as t:
+            c1, mk1 = _make_client(["ok1"], t, max_calls=2)
+            c2, mk2 = _make_client(["ok2"], t, max_calls=2)
+            with mock.patch("time.sleep"):
+                r1 = c1.call("p1", max_tokens=100, purpose="test")
+                r2 = c2.call("p2", max_tokens=100, purpose="test")
+                r3 = c1.call("p3", max_tokens=100, purpose="test")
+            self.assertTrue(r1["ok"])
+            self.assertTrue(r2["ok"])
+            self.assertFalse(r3["ok"])
+            self.assertEqual(r3["error_type"], "cap")
+            self.assertEqual(mk1.call_count + mk2.call_count, 2)
+
+    def test_keyboard_interrupt_propagates(self):
+        with tempfile.TemporaryDirectory() as t:
+            c, _ = _make_client([KeyboardInterrupt()], t)
+            with self.assertRaises(KeyboardInterrupt):
+                c.call("p", max_tokens=100, purpose="test")
+
+    def test_missing_package_logged(self):
+        with tempfile.TemporaryDirectory() as t:
+            c, _ = _make_client([], t)
+            with mock.patch.dict(sys.modules, {"anthropic": None}):
+                r = c.call("p", max_tokens=100, purpose="test")
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["error_type"], "ImportError")
+            entry = json.loads(
+                (Path(t) / "calls.jsonl").read_text(encoding="utf-8").strip())
+            self.assertFalse(entry["ok"])
+            self.assertEqual(entry["error_type"], "ImportError")
+
 
 class TestLog(unittest.TestCase):
     def test_log_created(self):
