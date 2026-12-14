@@ -188,5 +188,81 @@ class TestActionRows(unittest.TestCase):
             self.assertEqual(load.action_rows(d), [])
 
 
+class TestLlmAnalysis(unittest.TestCase):
+    def _analysis(self, alert_id="rule-1", source="llm"):
+        return {"alert_id": alert_id, "attack": "arp_spoof",
+                "mode": "approval", "source": source,
+                "summary": "h4가 ARP를 위조함", "evidence_points": ["충돌 3회"],
+                "confidence": "높음", "recommendation": "차단 확인",
+                "warnings": [], "analysis_ts": T + 60}
+
+    def test_load_empty(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "run"
+            d.mkdir()
+            self.assertEqual(load.load_llm_analysis(d), {})
+
+    def test_save_and_load_roundtrip(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "run"
+            build(d)
+            rec = self._analysis()
+            load.save_llm_analysis(d, rec)
+            result = load.load_llm_analysis(d)
+            self.assertIn("rule-1", result)
+            self.assertEqual(result["rule-1"]["source"], "llm")
+            self.assertEqual(result["rule-1"]["summary"], "h4가 ARP를 위조함")
+
+    def test_overwrite_existing_id(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "run"
+            build(d)
+            load.save_llm_analysis(d, self._analysis(source="template"))
+            load.save_llm_analysis(d, self._analysis(source="llm"))
+            result = load.load_llm_analysis(d)
+            self.assertEqual(result["rule-1"]["source"], "llm")
+            self.assertEqual(len(result), 1)
+
+    def test_multiple_ids_stored(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "run"
+            build(d)
+            load.save_llm_analysis(d, self._analysis("rule-1"))
+            load.save_llm_analysis(d, self._analysis("ai-1"))
+            result = load.load_llm_analysis(d)
+            self.assertEqual(set(result.keys()), {"rule-1", "ai-1"})
+
+
+class TestNotifyLlm(unittest.TestCase):
+    def _alert(self, aid="rule-1"):
+        return make("alert", ts=T + 45, alert_id=aid, detector="rule",
+                    source="x", attack="arp_spoof", score=1.0, attacker=ATK, victim=None,
+                    feature_ts=T + 45, win=1, summary="원본 요약", evidence={})
+
+    def test_no_llm_summary_uses_original(self):
+        p = notify.format_alert(self._alert())
+        self.assertEqual(p["embeds"][0]["description"], "원본 요약")
+
+    def test_llm_summary_appended(self):
+        p = notify.format_alert(self._alert(), llm_summary="h4가 ARP를 위조함")
+        desc = p["embeds"][0]["description"]
+        self.assertIn("원본 요약", desc)
+        self.assertIn("h4가 ARP를 위조함", desc)
+        self.assertIn("🤖", desc)
+
+    def test_llm_summary_max_two_sentences(self):
+        long = "첫 문장. 둘째 문장. 셋째 문장. 넷째 문장."
+        p = notify.format_alert(self._alert(), llm_summary=long)
+        desc = p["embeds"][0]["description"]
+        self.assertNotIn("셋째", desc)
+        self.assertNotIn("넷째", desc)
+
+    def test_empty_llm_summary_unchanged(self):
+        p_no = notify.format_alert(self._alert())
+        p_empty = notify.format_alert(self._alert(), llm_summary="")
+        self.assertEqual(p_no["embeds"][0]["description"],
+                         p_empty["embeds"][0]["description"])
+
+
 if __name__ == "__main__":
     unittest.main()

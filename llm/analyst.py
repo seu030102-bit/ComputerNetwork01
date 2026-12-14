@@ -222,15 +222,15 @@ def read_api_key() -> str | None:
 
 
 def make_client():
-    """anthropic 클라이언트. 키나 패키지가 없으면 None."""
+    """LlmClient(llm/client.py). 키가 없으면 None."""
     key = read_api_key()
     if not key:
         return None
     try:
-        import anthropic
+        from llm.client import LlmClient  # noqa: PLC0415
     except ImportError:
         return None
-    return anthropic.Anthropic(api_key=key, timeout=TIMEOUT_SEC)
+    return LlmClient(key)
 
 
 # 는 한글도 단어 문자로 봐서 "…:99가"처럼 한글이 붙으면 매치가 안 된다 -> ASCII 기준 lookaround
