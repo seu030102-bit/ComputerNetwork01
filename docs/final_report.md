@@ -307,7 +307,7 @@ across all three detectors. Detection latency is consistently under 2 seconds fo
 standard attacks, and the capture pipeline handles 5–10× the lab network load.
 
 Open problems—fake-MAC blocking, mixed-traffic fingerprinting, and label-offset
-correction—are identified and assigned to team members for the next iteration.
+correction—remain as future work.
 
 ---
 
@@ -318,7 +318,7 @@ correction—are identified and assigned to team members for the next iteration.
 | P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
 | P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
 | P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
-| P4 (Jeonghun Song) | SDN | OS-Ken controller, pre_drop, block/unblock, binding table |
+| P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
 | P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML |
 
 ---
