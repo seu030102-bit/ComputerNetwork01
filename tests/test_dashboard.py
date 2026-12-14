@@ -100,6 +100,66 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(conf, "93%")
 
 
+class TestGroupAlerts(unittest.TestCase):
+    def _alert(self, ts, attack="arp_spoof", mac="00:00:00:00:00:04", already_blocked=False):
+        atk = endpoint(mac, "10.0.0.4", "s1", 4)
+        evidence = {"already_blocked": True} if already_blocked else {}
+        return make("alert", ts=ts, alert_id=f"rule-{int(ts)}", detector="rule",
+                    source="x", attack=attack, score=1.0, attacker=atk, victim=None,
+                    feature_ts=ts, win=1, summary="test", evidence=evidence)
+
+    def test_single_alert_passthrough(self):
+        a = self._alert(T + 10)
+        result = notify.group_alerts([a], window=30.0)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["count"], 1)
+
+    def test_same_attack_within_window_grouped(self):
+        alerts = [self._alert(T + 10), self._alert(T + 20), self._alert(T + 35)]
+        result = notify.group_alerts(alerts, window=30.0)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["count"], 3)
+        self.assertAlmostEqual(result[0]["first_ts"], T + 10)
+        self.assertAlmostEqual(result[0]["last_ts"], T + 35)
+
+    def test_different_attacks_not_grouped(self):
+        alerts = [self._alert(T + 10, "arp_spoof"), self._alert(T + 11, "mac_flood")]
+        result = notify.group_alerts(alerts, window=30.0)
+        self.assertEqual(len(result), 2)
+
+    def test_outside_window_new_group(self):
+        alerts = [self._alert(T + 10), self._alert(T + 50)]
+        result = notify.group_alerts(alerts, window=30.0)
+        self.assertEqual(len(result), 2)
+
+    def test_already_blocked_suppressed(self):
+        alerts = [
+            self._alert(T + 10, already_blocked=False),
+            self._alert(T + 20, already_blocked=True),
+        ]
+        result = notify.group_alerts(alerts, window=30.0)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["count"], 1)
+
+    def test_all_blocked_returns_empty(self):
+        alerts = [self._alert(T + 10, already_blocked=True),
+                  self._alert(T + 20, already_blocked=True)]
+        result = notify.group_alerts(alerts, window=30.0)
+        self.assertEqual(result, [])
+
+    def test_grouped_format_includes_count(self):
+        alerts = [self._alert(T + 10), self._alert(T + 20)]
+        grouped = notify.group_alerts(alerts, window=30.0)
+        payload = notify.format_alert(grouped[0])
+        self.assertIn("2건", payload["embeds"][0]["title"])
+
+    def test_single_format_no_count(self):
+        a = self._alert(T + 10)
+        grouped = notify.group_alerts([a], window=30.0)
+        payload = notify.format_alert(grouped[0])
+        self.assertNotIn("건]", payload["embeds"][0]["title"])
+
+
 class TestLive(unittest.TestCase):
     def test_file_sizes_returns_existing(self):
         with tempfile.TemporaryDirectory() as t:
