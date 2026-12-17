@@ -4,3 +4,7 @@ __pycache__/
 # P3 모델 산출물 (재생성 가능)
 model/rf*.joblib
 model/metrics*.json
+
+# API 키 파일은 저장소에 올리지 않는다
+.anthropic_key
+*.key
