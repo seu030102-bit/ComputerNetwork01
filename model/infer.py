@@ -33,10 +33,12 @@ class AiDetector:
     (FP)으로 세기 때문입니다(규칙 탐지기와 같은 방식). None이면 바꾸지 않습니다.
     """
 
-    def __init__(self, model_path: Path, threshold: float = 0.5,
-                 known: set[str] | None = None, single_thread: bool = False):
-        import joblib
-        bundle = joblib.load(model_path)
+    def __init__(self, model_path: Path | None, threshold: float = 0.5,
+                 known: set[str] | None = None, single_thread: bool = False,
+                 thresholds: dict[str, float] | None = None, bundle: dict | None = None):
+        if bundle is None:
+            import joblib
+            bundle = joblib.load(model_path)
         self.clf = bundle["model"]
         self.feats = bundle["features"]
         self.classes = list(bundle["classes"])
@@ -44,6 +46,8 @@ class AiDetector:
             # 한 줄씩 판정할 때는 병렬 작업 분배 비용이 판정보다 커서 1스레드가 빠름
             self.clf.set_params(n_jobs=1)
         self.threshold = threshold
+        # 공격 종류별 임계치 (14주차, model/tune.py). 없는 종류는 threshold를 씀
+        self.thresholds = dict(thresholds or {})
         self.known = known
         self.last: dict[tuple, float] = {}
         self.seq = 0
@@ -94,7 +98,7 @@ class AiDetector:
         for ci, c in enumerate(self.classes):
             if c != "normal" and pr[ci] > best_p:       # normal을 제외한 최고 확률 공격
                 best, best_p = c, float(pr[ci])
-        if best is None or best_p < self.threshold:
+        if best is None or best_p < self.thresholds.get(best, self.threshold):
             return None
         host = rec["host"]
         if self.known is not None and host["mac"] not in self.known:
@@ -167,20 +171,36 @@ def infer_run(run_dir: Path, det: AiDetector) -> int:
     return n
 
 
-def infer(run_dir: Path, threshold: float, model_path: Path) -> None:
+def load_thresholds(path: str | Path | None) -> tuple[float | None, dict[str, float]]:
+    """model/tune.py 가 만든 임계치 파일 → (기본 임계치, 공격별 임계치)."""
+    if not path:
+        return None, {}
+    import json
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    return d.get("default"), {k: float(v) for k, v in (d.get("per_attack") or {}).items()}
+
+
+def infer(run_dir: Path, threshold: float, model_path: Path,
+          thresholds: dict[str, float] | None = None) -> None:
     if not any((run_dir / f"features_{w}s.jsonl").exists() for w in (1, 5)):
         sys.exit(f"feat_host 기록 없음: {run_dir}")
-    n = infer_run(run_dir, AiDetector(model_path, threshold))
-    print(f"[infer] alerts_ai.jsonl: 경보 {n}개 (임계치 {threshold})")
+    n = infer_run(run_dir, AiDetector(model_path, threshold, thresholds=thresholds))
+    extra = f", 공격별 {thresholds}" if thresholds else ""
+    print(f"[infer] alerts_ai.jsonl: 경보 {n}개 (임계치 {threshold}{extra})")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description="AI 추론 → 경보 (P3)")
     p.add_argument("run_dir")
-    p.add_argument("--threshold", type=float, default=0.5)
+    p.add_argument("--threshold", type=float, default=None,
+                   help="공격 확률이 이 값 이상이면 경보 (기본 0.5, --thresholds 파일의 default가 있으면 그 값)")
+    p.add_argument("--thresholds", default=None,
+                   help="공격 종류별 임계치 JSON (model/tune.py 출력, 예: model/thresholds.json)")
     p.add_argument("--model", default=str(ROOT / "model" / "rf.joblib"))
     a = p.parse_args()
-    infer(Path(a.run_dir), a.threshold, Path(a.model))
+    default, per = load_thresholds(a.thresholds)
+    th = a.threshold if a.threshold is not None else (default if default is not None else 0.5)
+    infer(Path(a.run_dir), th, Path(a.model), per)
 
 
 if __name__ == "__main__":

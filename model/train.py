@@ -37,7 +37,6 @@ from model.dataset import FEATURES, all_runs, build  # noqa: E402
 
 def main() -> None:
     import numpy as np
-    from sklearn.ensemble import RandomForestClassifier
     from sklearn.metrics import classification_report, confusion_matrix
     from sklearn.model_selection import train_test_split
     import joblib
@@ -108,8 +107,7 @@ def main() -> None:
     meta_te = [meta[i] for i in idx_te]
     print(f"[split] train {len(ytr)}행, test {len(yte)}행")
 
-    clf = RandomForestClassifier(n_estimators=200, random_state=a.seed,
-                                 class_weight="balanced", n_jobs=-1)
+    clf = make_model(a.seed)
     clf.fit(Xtr, ytr)
     pred = clf.predict(Xte)
 
@@ -177,6 +175,19 @@ def main() -> None:
     joblib.dump({"model": clf, "features": FEATURES,
                  "classes": clf.classes_.tolist()}, ROOT / "model" / f"rf{sfx}.joblib")
     print(f"\n[저장] model/rf{sfx}.joblib, model/metrics{sfx}.json")
+
+
+def make_model(seed: int = 0):
+    """P3 랜덤포레스트 설정 (train.py·tune.py 공용)."""
+    from sklearn.ensemble import RandomForestClassifier
+    return RandomForestClassifier(n_estimators=200, random_state=seed,
+                                  class_weight="balanced", n_jobs=-1)
+
+
+def keep_rows(meta, keep_ambiguous: bool = False, keep_no_evidence: bool = False) -> list[int]:
+    """학습·평가에 쓸 행 (경계 창·흔적 없는 공격 창은 기본 제외)."""
+    return [i for i, m in enumerate(meta)
+            if (keep_ambiguous or not m["ambiguous"]) and (keep_no_evidence or m["evidence"])]
 
 
 def run_split(meta, force_test=(), last: int = 1):
