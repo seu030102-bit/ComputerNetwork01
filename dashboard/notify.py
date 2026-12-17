@@ -1,7 +1,11 @@
 """디스코드 웹훅 알림 (P5).
 
 경보 1건을 디스코드 메시지 형식으로 만들고, 웹훅 URL이 있으면 전송합니다.
-기본은 --dry-run: 실제 전송 없이 보낼 내용을 출력합니다(외부로 아무것도 안 나감).
+기본은 미리보기(--send 없으면 전송 안 함).
+
+같은 (공격, 공격자 MAC 또는 포트)의 경보가 --group-window 초(기본 30) 안에 여러 번 오면
+메시지 1개로 묶고 "N건, 첫시각~마지막시각"을 붙입니다.
+evidence.already_blocked가 참인 경보는 보내지 않습니다(P2 PR #15 억제와 일관).
 
 실제 전송:
     export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
@@ -25,11 +29,56 @@ from dashboard.load import load_alerts  # noqa: E402
 ENV_URL = "DISCORD_WEBHOOK_URL"
 
 
+def _group_key(alert: dict) -> tuple:
+    atk = alert.get("attacker") or {}
+    return (alert.get("attack", ""), atk.get("mac") or atk.get("port"))
+
+
+def group_alerts(alerts: list[dict], window: float = 30.0) -> list[dict]:
+    """같은 (공격, 공격자)를 window 초 안에 묶어 대표 경보 목록으로 반환.
+
+    evidence.already_blocked == True 인 경보는 무조건 제외.
+    각 그룹의 첫 경보에 count / first_ts / last_ts 필드를 추가합니다.
+    """
+    filtered = [a for a in alerts
+                if not (a.get("evidence") or {}).get("already_blocked")]
+    if not filtered:
+        return []
+    sorted_alerts = sorted(filtered, key=lambda a: a.get("ts", 0))
+    groups: list[dict] = []
+    for alert in sorted_alerts:
+        key = _group_key(alert)
+        ts = alert.get("ts", 0)
+        matched = None
+        for g in reversed(groups):
+            if _group_key(g) == key and ts - g["last_ts"] <= window:
+                matched = g
+                break
+        if matched is not None:
+            matched["count"] += 1
+            matched["last_ts"] = ts
+        else:
+            rep = dict(alert)
+            rep["count"] = 1
+            rep["first_ts"] = ts
+            rep["last_ts"] = ts
+            groups.append(rep)
+    return groups
+
+
 def format_alert(alert: dict) -> dict:
-    """디스코드 임베드 payload로 변환."""
+    """디스코드 임베드 payload로 변환. 묶인 경보면 count·시각 범위를 포함."""
     atk = alert.get("attacker") or {}
     color = {"arp_spoof": 0xE74C3C, "mac_flood": 0xE67E22,
              "dhcp_rogue": 0xF1C40F}.get(alert["attack"], 0x95A5A6)
+    count = alert.get("count", 1)
+    title_prefix = f"⚠️ [{count}건] " if count > 1 else "⚠️ "
+    description = alert.get("summary", "")
+    if count > 1:
+        import datetime
+        def _fmt(ts):
+            return datetime.datetime.fromtimestamp(ts).strftime("%H:%M:%S")
+        description += f"\n{_fmt(alert['first_ts'])}–{_fmt(alert['last_ts'])}"
     fields = [
         {"name": "탐지기", "value": alert.get("detector", "rule"), "inline": True},
         {"name": "확신도", "value": f"{alert.get('score', 0):.0%}", "inline": True},
@@ -39,8 +88,8 @@ def format_alert(alert: dict) -> dict:
     return {
         "username": "LAN 공격 탐지기",
         "embeds": [{
-            "title": f"⚠️ {alert['attack']} 탐지",
-            "description": alert.get("summary", ""),
+            "title": f"{title_prefix}{alert['attack']} 탐지",
+            "description": description,
             "color": color,
             "fields": fields,
             "footer": {"text": f"alert_id={alert.get('alert_id', '-')}"},
@@ -64,6 +113,8 @@ def main() -> None:
     p.add_argument("run_dir")
     p.add_argument("--send", action="store_true", help="실제 전송(기본은 미리보기)")
     p.add_argument("--max", type=int, default=3, help="보낼 경보 최대 개수")
+    p.add_argument("--group-window", type=float, default=30.0,
+                   help="같은 (공격, 공격자) 경보를 묶는 시간 창(초, 기본 30)")
     a = p.parse_args()
 
     alerts = load_alerts(Path(a.run_dir))
@@ -74,7 +125,8 @@ def main() -> None:
     if a.send and not url:
         sys.exit(f"{ENV_URL} 환경변수에 웹훅 URL을 설정하세요.")
 
-    for alert in alerts[:a.max]:
+    grouped = group_alerts(alerts, window=a.group_window)
+    for alert in grouped[:a.max]:
         payload = format_alert(alert)
         if a.send:
             status = send(payload, url)
