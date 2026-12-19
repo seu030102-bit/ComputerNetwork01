@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import sys
 import time
 from datetime import datetime
@@ -123,7 +124,18 @@ def configure_network(net, procs: list) -> None:
         shell=True))
 
 
-def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float) -> None:
+def new_seed() -> int:
+    """정상 트래픽 시드. 반복 실험이 같은 선택 순서를 되풀이하지 않게 실행마다 새로 뽑음."""
+    return random.SystemRandom().randrange(1, 1_000_000)
+
+
+def client_seed(seed: int, index: int) -> int:
+    """실행 시드에서 클라이언트별 시드를 만듦 (--seed 로 같은 트래픽 선택을 재현)."""
+    return seed * 10 + index
+
+
+def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float,
+               seed: int | None = None) -> None:
     import json
     hosts = [{"name": h.name, "role": h.role, "mac": h.mac, "ip": h.ip,
               "sw": SWITCH, "port": h.port} for h in HOSTS]
@@ -136,13 +148,14 @@ def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float) -> 
         "topology": f"single switch {SWITCH}, {len(HOSTS)} hosts",
         "hosts": hosts,
         "dhcp_servers": [h.mac for h in by_role("dhcp_server")],
-        "notes": f"attack={scn.attack}, evasive={scn.evasive}",
+        "notes": f"attack={scn.attack}, evasive={scn.evasive}"
+                 + (f", seed={seed}" if seed is not None else ""),
     }
     (run_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool) -> None:
+def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None:
     from functools import partial
 
     from mininet.net import Mininet
@@ -179,7 +192,8 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool) -> None:
             node = net.get(h.name)
             procs.append(node.popen(
                 f"{_child_env()}python3 -m env.traffic.normal --role client "
-                f"--duration {scn.duration} --http-port {HTTP_PORT} --seed {i}",
+                f"--duration {scn.duration} --http-port {HTTP_PORT} "
+                f"--seed {client_seed(seed, i)}",
                 shell=True))
 
         print(f"[run] 워밍업 {scn.warmup}초 (정상 트래픽만)")
@@ -213,7 +227,7 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool) -> None:
         print(f"[run] 쿨다운 {scn.cooldown}초")
         time.sleep(scn.cooldown)
         run_end = time.time()
-        write_meta(run_dir, scn, run_start, run_end)
+        write_meta(run_dir, scn, run_start, run_end, seed)
     finally:
         stop_capture(cap)
         for p in procs:
@@ -234,15 +248,18 @@ def main() -> None:
     p.add_argument("--controller", choices=["ovs", "remote"], default="ovs",
                    help="ovs=내장 컨트롤러(기본), remote=OS-Ken(6633 포트)")
     p.add_argument("--outdir", default=str(ROOT / "data" / "runs"))
+    p.add_argument("--seed", type=int, default=None,
+                   help="정상 트래픽 시드 (생략하면 실행마다 새로 뽑아 meta.json notes에 기록)")
     a = p.parse_args()
     CONTROLLER = a.controller
+    seed = a.seed if a.seed is not None else new_seed()
 
     scn = get(a.scenario)
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + scn.name
     run_dir = Path(a.outdir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[run] 시나리오={scn.name} 폴더={run_dir}")
-    run_scenario(scn, run_dir, do_pcap=not a.no_pcap)
+    print(f"[run] 시나리오={scn.name} 시드={seed} 폴더={run_dir}")
+    run_scenario(scn, run_dir, do_pcap=not a.no_pcap, seed=seed)
     print(f"[run] 완료. 검사: python3 common/records.py check {run_dir}")
 
 

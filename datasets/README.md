@@ -2,6 +2,28 @@
 
 `data/`는 용량 때문에 저장소에 올리지 않으므로, 팀원이 쓸 데이터를 여기에 압축해 둡니다.
 
+## w13_lab.tar.gz (13주차, 2026-12-01 수집)
+
+- 공격 시나리오 14종(회피 8종 포함) × 10회 + 정상 60분 = 실험 146개. 라벨 검증 실패 0개([w13_verify.md](w13_verify.md))
+- meta, labels, features, 규칙 경보만 담음(pcap 제외). 요약과 주의점은 [`docs/w13_collect.md`](../docs/w13_collect.md)
+- 풀면 `data/w13_runs/<run_id>/`: `tar xzf datasets/w13_lab.tar.gz`
+
+## lab-v1_public.tar.gz (14주차, 공개용 · pcap 포함)
+
+w11_lab 21개 실험을 **개인정보를 뺀 pcap까지 포함해** 묶은 공개본입니다(6.0MB, 원본 pcap 421MB).
+최종 보고서·발표에서 "데이터 공개"로 링크하거나 외부에 줄 때 이걸 쓰세요.
+
+- 만든 방법: `python3 capture/publish.py --all --tar` ([capture/README.md](../capture/README.md) 14주차 절)
+- TCP/UDP 페이로드는 같은 길이의 0 (실험 PC 폴더 목록·프로그램 버전 등 제거), DNS·DHCP는 특징 계산용으로 남김
+- 공개본 pcap으로 특징을 다시 뽑으면 21개 실험 모두 원본과 같음 → 감사 결과 [public_audit.md](public_audit.md)
+- 들어 있는 것: `lab-v1/runs/<run_id>/{capture.pcap, meta.json, labels.jsonl, features_*.jsonl}`, `lab-v1/dataset/*.csv`, `README.md`, `AUDIT.md`, `SHA256SUMS`
+
+```bash
+tar xzf datasets/lab-v1_public.tar.gz -C /tmp     # → /tmp/lab-v1/ (data/runs를 덮어쓰지 않게 따로 풂)
+python3 rules/detect.py /tmp/lab-v1/runs/<run_id>   # 공개본으로도 규칙 탐지가 그대로 됨
+python3 capture/clip.py /tmp/lab-v1/runs/<run_id>    # 그 경보들의 앞뒤 패킷 pcap
+```
+
 ## w11_lab.tar.gz (11주차, 2026-11-21 수집)
 
 - 공격 6종(arp_spoof, mac_flood, dhcp_starve, dhcp_rogue, port_scan, syn_flood) × 3회 + 정상 10분 × 3회 = 실험 21개

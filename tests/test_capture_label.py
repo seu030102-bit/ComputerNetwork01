@@ -125,6 +125,70 @@ class TestLabelRecord(unittest.TestCase):
                          "normal")
 
 
+class TestTrimLabels(unittest.TestCase):
+    """느린 스캔(nmap -T1)은 SYN이 라벨 구간 안에서 두어 번뿐 → 라벨을 흔적 구간으로 줄인다."""
+    known = {h["mac"] for h in HOSTS}
+
+    def slow(self, **kw):
+        return lab("port_scan", T, T + 62, evasive=True, **kw)
+
+    def syn_feats(self, *secs):
+        return [host(ATK, T + t, tcp_syn=2) for t in secs]
+
+    def test_trim_to_trace(self):
+        out = label.trim_labels([self.slow()], self.syn_feats(32, 47))
+        self.assertEqual(out[0]["start_ts"], T + 31 - label.TRIM_PAD)
+        self.assertEqual(out[0]["end_ts"], T + 47 + label.TRIM_PAD)
+        self.assertEqual(out[0]["orig_start_ts"], T)
+        self.assertEqual(out[0]["orig_end_ts"], T + 62)
+
+    def test_no_trace_keeps_label(self):
+        orig = self.slow()
+        self.assertEqual(label.trim_labels([orig], []), [orig])
+
+    def test_trace_fills_label_keeps_it(self):
+        orig = self.slow()
+        feats = self.syn_feats(*range(1, 62, 5))
+        self.assertEqual(label.trim_labels([orig], feats), [orig])
+
+    def test_only_evasive_port_scan(self):
+        fast = lab("port_scan", T, T + 62)                       # evasive=False
+        arp = lab("arp_spoof", T, T + 62, evasive=True)
+        self.assertEqual(label.trim_labels([fast, arp], self.syn_feats(32, 47)), [fast, arp])
+
+    def test_other_hosts_syn_ignored(self):
+        feats = [host(H1, T + 32, tcp_syn=5)]
+        orig = self.slow()
+        self.assertEqual(label.trim_labels([orig], feats), [orig])
+
+    def test_5s_window_with_probe_stays_attack(self):
+        # 어느 위치에 프로브가 있어도 그 프로브를 품은 5초 창은 공격 라벨이어야 함
+        out = label.trim_labels([self.slow()], self.syn_feats(32, 47))
+        for end in (33, 34, 35, 36, 37):       # 프로브(T+31~32)를 품는 5초 창들
+            r = label.label_record(host(ATK, T + end, win=5), out, self.known)
+            self.assertEqual((r["label"], r["ambiguous"]), ("port_scan", 0), end)
+
+    def test_build_trims_by_default(self):
+        d = Path(tempfile.mkdtemp())
+        try:
+            run = d / "run-port_scan_slow"
+            run.mkdir()
+            (run / "meta.json").write_text(json.dumps({"run_id": "r", "scenario": "port_scan_slow",
+                                                       "hosts": HOSTS}), encoding="utf-8")
+            with open(run / "labels.jsonl", "w", encoding="utf-8") as fh:
+                write(fh, self.slow())
+            with open(run / "features_1s.jsonl", "w", encoding="utf-8") as fh:
+                for t in range(1, 62):
+                    write(fh, host(ATK, T + t, tcp_syn=2 if t in (32, 47) else 0))
+            n = lambda trim: sum(r["label"] == "port_scan" for r in
+                                 label.rows_for_run(run, trim=trim)["host_1s"])
+            self.assertEqual(n(False), 61)
+            self.assertLess(n(True), 25)
+            self.assertGreaterEqual(n(True), 2)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class TestBuild(Base):
     def test_csv_written_with_rep(self):
         feats = [host(ATK, T + 15, arp_rep=2), host(H1, T + 15), seg(4, T + 15)]

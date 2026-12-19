@@ -10,11 +10,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def normalize_chaddr(chaddr) -> str | None:
+    """DHCP chaddr(클라이언트 하드웨어 주소)를 소문자 콜론 MAC으로. 알 수 없으면 None.
+
+    os-ken 버전에 따라 bytes(16바이트 패딩) 또는 "aa:bb:cc:dd:ee:ff" 문자열로 온다.
+    """
+    if isinstance(chaddr, (bytes, bytearray)) and len(chaddr) >= 6:
+        return ":".join(f"{b:02x}" for b in chaddr[:6])
+    if isinstance(chaddr, str):
+        c = chaddr.strip().lower().replace("-", ":")
+        if c.count(":") == 5 and len(c) == 17:
+            return c
+    return None
+
+
 @dataclass(frozen=True)
 class Binding:
     ip: str
     mac: str
     port: int | None = None
+    source: str = "arp"     # static(게이트웨이·서버 사전 등록) | dhcp | arp(처음 본 ARP)
 
 
 class BindingTable:
@@ -30,11 +45,12 @@ class BindingTable:
     def items(self):
         return self._t.items()
 
-    def set_binding(self, ip: str, mac: str, port: int | None = None) -> Binding | None:
-        """대응표를 강제 등록/갱신 (검증 없음)."""
+    def set_binding(self, ip: str, mac: str, port: int | None = None,
+                    source: str = "static") -> Binding | None:
+        """대응표를 강제 등록/갱신 (검증 없음). 기본은 사전 등록(static)."""
         if not ip or ip == "0.0.0.0" or not mac:
             return None
-        b = Binding(ip=ip, mac=mac.lower(), port=port)
+        b = Binding(ip=ip, mac=mac.lower(), port=port, source=source)
         self._t[ip] = b
         return b
 
@@ -53,7 +69,7 @@ class BindingTable:
             check = (server_mac or mac).lower()
             if check not in self.legit_dhcp:
                 return None
-        return self.set_binding(ip, mac, port)
+        return self.set_binding(ip, mac, port, source="dhcp")
 
     def observe_arp_reply(self, ip: str, mac: str, port: int | None = None) -> str:
         """ARP is-at 처리.
@@ -68,11 +84,27 @@ class BindingTable:
         mac = mac.lower()
         cur = self._t.get(ip)
         if cur is None:
-            self._t[ip] = Binding(ip=ip, mac=mac, port=port)
+            self._t[ip] = Binding(ip=ip, mac=mac, port=port, source="arp")
             return "learn"
         if cur.mac != mac:
             return "conflict"
+        # 같은 MAC이 다른 포트에서 오면 MAC 위조(복제) → 충돌
+        if cur.port is not None and port is not None and cur.port != port:
+            return "conflict"
         # 포트만 비어 있으면 채움
         if cur.port is None and port is not None:
-            self._t[ip] = Binding(ip=ip, mac=mac, port=port)
+            self._t[ip] = Binding(ip=ip, mac=mac, port=port, source=cur.source)
         return "ok"
+
+    def forget_learned(self, ips) -> list[str]:
+        """처음 본 ARP로 배운(arp) 항목만 지움. static·dhcp는 신뢰 항목이라 남김.
+
+        오차단된 호스트를 풀어 줄 때, 잘못 배운 항목 때문에 곧바로 다시 막히는 것을 막는다.
+        """
+        gone = []
+        for ip in list(ips):
+            b = self._t.get(ip)
+            if b is not None and b.source == "arp":
+                del self._t[ip]
+                gone.append(ip)
+        return gone
