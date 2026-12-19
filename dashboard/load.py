@@ -18,6 +18,7 @@ from common.records import read  # noqa: E402
 
 ALERT_FILES = ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl")
 ACTION_FILE = "actions.jsonl"
+LLM_ANALYSIS_FILE = "llm_analysis.jsonl"
 _LIVE_THRESHOLD = 60.0  # 최근 N초 내 파일 변경 시 "실험 진행 중"으로 판단
 
 
@@ -121,3 +122,24 @@ def is_live(run_dir: Path, threshold: float = _LIVE_THRESHOLD) -> bool:
         if f.exists() and f.stat().st_mtime > cutoff:
             return True
     return False
+
+
+def load_llm_analysis(run_dir: Path) -> dict:
+    """저장된 LLM 분석 결과를 {alert_id: result} 형태로 반환. 없으면 {}."""
+    result: dict = {}
+    for rec in _load(run_dir, LLM_ANALYSIS_FILE):
+        aid = rec.get("alert_id")
+        if aid:
+            result[aid] = rec
+    return result
+
+
+def save_llm_analysis(run_dir: Path, analysis: dict) -> None:
+    """LLM 분석 결과를 alert_id별로 저장(기존 alert_id는 덮어씀)."""
+    import json as _json
+    existing = load_llm_analysis(run_dir)
+    existing[analysis["alert_id"]] = analysis
+    f = run_dir / LLM_ANALYSIS_FILE
+    with open(f, "w", encoding="utf-8") as fh:
+        for rec in existing.values():
+            fh.write(_json.dumps(rec, ensure_ascii=False) + "\n")

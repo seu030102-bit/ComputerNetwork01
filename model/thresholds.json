@@ -1,0 +1,18 @@
+{
+  "default": 0.5,
+  "per_attack": {
+    "arp_spoof": 0.95,
+    "dhcp_rogue": 0.95,
+    "dhcp_starve": 0.95,
+    "mac_flood": 0.95,
+    "port_scan": 0.95,
+    "syn_flood": 0.95
+  },
+  "how": "검증 실험(시나리오별 앞 5회 다음 2회)에서 탐지를 줄이지 않는 값 중 틀린 경보 최소, 같으면 높은 값",
+  "model": "rf_w14_seen.joblib",
+  "evasive_train": true,
+  "runs_dir": "w13_runs",
+  "sklearn": "1.7.2",
+  "val_runs": 30,
+  "test_runs": 45
+}

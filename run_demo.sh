@@ -79,6 +79,8 @@ if [ "$CONTROLLER" = "remote" ]; then
     exit 1
   fi
   mkdir -p data/sdn
+  # 지난 실행이 사용자에게 돌려준 파일은 fs.protected_regular 때문에 root가 다시 못 열므로 지우고 새로 만든다
+  rm -f /tmp/run_demo_sdn_inbox.jsonl /tmp/run_demo_sdn_actions.jsonl
   : > /tmp/run_demo_sdn_inbox.jsonl
   : > /tmp/run_demo_sdn_actions.jsonl
   log "[demo] OS-Ken 컨트롤러 시작 (sdn.l2_switch)"

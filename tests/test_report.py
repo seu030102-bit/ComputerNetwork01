@@ -104,6 +104,39 @@ class TestAggregate(unittest.TestCase):
         self.assertIn("ai", agg["arp_spoof"])
 
 
+# ── aggregate() --group scenario 테스트 ─────────────────────────────────────
+
+class TestAggregateScenario(unittest.TestCase):
+    def test_scenario_field_used_as_key(self):
+        r = _eval([_label()], [_alert(T + 45)])
+        r["scenario"] = "arp_spoof_evasion"
+        agg = report.aggregate([r], group="scenario")
+        self.assertIn("arp_spoof_evasion", agg)
+        self.assertNotIn("arp_spoof", agg)
+
+    def test_scenario_fallback_when_missing(self):
+        r = _eval([_label()], [_alert(T + 45)])
+        # scenario 필드 없음 → attacks[0] 로 대체
+        agg = report.aggregate([r], group="scenario")
+        self.assertIn("arp_spoof", agg)
+
+    def test_attack_group_unchanged(self):
+        r = _eval([_label()], [_alert(T + 45)])
+        r["scenario"] = "arp_spoof_evasion"
+        agg = report.aggregate([r], group="attack")
+        self.assertIn("arp_spoof", agg)
+        self.assertNotIn("arp_spoof_evasion", agg)
+
+    def test_scenario_groups_multiple_runs(self):
+        r1 = _eval([_label()], [_alert(T + 45)])
+        r2 = _eval([_label()], [_alert(T + 50)])
+        r1["scenario"] = "arp_spoof_evasion"
+        r2["scenario"] = "arp_spoof_evasion"
+        agg = report.aggregate([r1, r2], group="scenario")
+        g = agg["arp_spoof_evasion"]["rule"]
+        self.assertEqual(g["attacks"], 2)
+
+
 # ── render_summary_md() 테스트 ────────────────────────────────────────────────
 
 class TestSummaryMd(unittest.TestCase):

@@ -1,0 +1,18 @@
+{
+  "_note": "단가 출처: Anthropic 공식 가격 페이지(https://www.anthropic.com/pricing). 미확인 모델은 null 처리. 추측 금지.",
+  "_verified_date": "2026-12-14",
+  "models": {
+    "claude-haiku-5-5": {
+      "input_per_1m": null,
+      "output_per_1m": null,
+      "currency": "USD",
+      "note": "모델 출시·가격 미확인 — 단가 null 처리. 출시 후 Anthropic 가격 페이지에서 확인 후 채울 것."
+    },
+    "claude-haiku-4-5-20251001": {
+      "input_per_1m": null,
+      "output_per_1m": null,
+      "currency": "USD",
+      "note": "미확인 — 가격 페이지 직접 확인 후 채울 것."
+    }
+  }
+}
