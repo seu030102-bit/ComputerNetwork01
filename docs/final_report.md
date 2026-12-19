@@ -94,7 +94,7 @@ variants (mac_flood_slow, dhcp_starve_slow) that rules miss entirely.
 
 TreeSHAP via `evidence.top_features` explains each alert's dominant features.
 
-<!-- source: model/README.md, PR #18 (open) -->
+<!-- source: model/README.md, PR #18 (merged) -->
 
 ### 3.4 Hybrid Detector (P5)
 
@@ -113,7 +113,7 @@ inconsistent with the binding table. A `block` action is confirmed once the drop
 is installed. `sdn/policy.py` skips blocking when the attacker MAC is unknown
 (affects mac_flood / dhcp_starve where fake MACs are used).
 
-<!-- source: PR #13 (open), PR #19 (open) -->
+<!-- source: PR #13 (merged), PR #19 (merged) -->
 
 ### 3.6 Dashboard and Notifications (P5)
 
@@ -125,6 +125,30 @@ attacker) within a configurable window (default 30 s) are **grouped into a singl
 message**. Alerts where `evidence.already_blocked = True` are suppressed.
 
 <!-- source: dashboard/app.py, dashboard/notify.py, PR #15 -->
+
+### 3.7 LLM Analyst (P5)
+
+`llm/analyst.py` sends one alert at a time to the Claude API (model controlled by
+`LLM_MODEL`, default `claude-haiku-5-5`) and returns a Korean explanation,
+evidence points, confidence level, and response recommendation. The layer is
+**advisory only**: `mode = "approval"` is fixed and the module has no connection
+to the SDN controller.
+
+If the API key is absent, the call times out, the response fails JSON validation,
+or the response contains MAC/IP addresses not present in the input, that alert
+falls back to a rule-based template (`source: "template"`). If every call in a run
+fails, the result file is **not overwritten** and the script exits with code 3.
+
+Safeguards: per-run call cap (`LLM_MAX_CALLS`, default 10), per-call timeout,
+retry on transient errors (Exception only), and a JSON call log (`llm_calls.jsonl`).
+Infrastructure hosts (gateway, DHCP server) are shielded: if the identified attacker
+MAC matches an infra host, the recommendation is overwritten with "do not block,
+verify false positive".
+
+Cost and latency figures require a live API key; run `bash llm/run.sh` and check
+`eval/results/w14/llm_demo.md` for results once collected.
+
+<!-- source: llm/README.md, docs/llm-format.md -->
 
 ---
 
@@ -186,9 +210,9 @@ Key findings:
 | hybrid (OR) | **20 / 40** |
 
 P3 fair comparison on 98 attack runs held out from training (rule alone vs AI alone,
-PR #18, unmerged): rule **58/98**, AI **74/98**.
+PR #18, merged): rule **58/98**, AI **74/98**.
 
-<!-- source: eval/results/w14/NOTES.md, PR #18 (open), PR #21 -->
+<!-- source: eval/results/w14/NOTES.md, PR #18 (merged), PR #21 -->
 
 ### 5.3 False Positives
 
@@ -253,7 +277,7 @@ All six attacks: 5/5 blocks. Detection → block gap ≤ 0.12 s across all attac
 | Feature recording latency (median) | 310–370 ms |
 | AI inference per judgment (median) | 8.9 ms |
 
-<!-- source: capture/README.md (PR #15), model/README.md, PR #18 (open) -->
+<!-- source: capture/README.md (PR #15), model/README.md, PR #18 (merged) -->
 
 ---
 
@@ -275,18 +299,18 @@ at low rate. The hybrid OR detector inherits this coverage automatically.
 
 ### Pre-emptive Blocking
 
-PR #13 (P4, unmerged) builds an IP-MAC-port binding table from DHCP ACKs
+PR #13 (P4, merged) builds an IP-MAC-port binding table from DHCP ACKs
 (`sdn/binding.py`) and installs `pre_drop` OpenFlow rules that silently drop ARP
 packets inconsistent with the binding table—before any post-hoc block decision.
-PR #19 (P1, unmerged) separately exempts the gateway and DHCP server from post-hoc
+PR #19 (P1, merged) separately exempts the gateway and DHCP server from post-hoc
 blocking to prevent legitimate infrastructure hosts from being blocked.
 
 ### Limitations
 
 1. **mac_flood / dhcp_starve blocked by ingress port (port-level, may block other hosts
    on the same port)**: `sdn/portwatch.py` resolves the switch port from `packet_in`
-   ingress port. 10/10 blocks in lab (port per switch port; other hosts sharing the same
-   port are also blocked). Source: `eval/results/w14/response_time.md`.
+   ingress port. 10/10 blocks in lab (one host per switch port in the lab; hosts sharing
+   a port would also be blocked). Source: `eval/results/w14/response_time.md`.
 
 2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
    For port_scan_slow, traces start ~30 s after the label start
@@ -309,14 +333,16 @@ We built a complete pipeline—traffic capture, rule detection, RF-based AI dete
 hybrid merging, SDN blocking, and dashboard—on a Mininet LAN testbed covering 14
 attack scenarios (146 evaluation runs). In the P3 fair comparison on 98 attack runs
 held out from training, rule alone achieves 58/98 and AI alone 74/98 (PR #18,
-unmerged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
+merged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
 rule detects 0/40, rising to 20/40 with hybrid OR
 (`eval/results/w14/NOTES.md`). Zero false positives on normal traffic are maintained
 across all three detectors. Detection latency is consistently under 2 seconds for
-standard attacks, and the capture pipeline handles 5–10× the lab network load.
+standard attacks in offline replay (w13, 10 runs/scenario); in real-time experiments
+(w14), syn_flood averages 4.56 s detection time (rule detector, 5 runs). The capture
+pipeline handles 5–10× the lab network load.
 
-Open problems—fake-MAC blocking, mixed-traffic fingerprinting, and label-offset
-correction—remain as future work.
+Open problems—host-level (instead of port-level) blocking for fake-MAC attacks and
+mixed-traffic fingerprinting—remain as future work.
 
 ---
 
@@ -328,7 +354,7 @@ correction—remain as future work.
 | P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
 | P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
 | P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
-| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML |
+| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML; response-time table (w14, all 6 attacks blocked via portwatch.py); LLM analyst advisory layer |
 
 ---
 
