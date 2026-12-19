@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from capture.label import known_macs, label_record, load_meta  # noqa: E402
+from capture.label import known_macs, label_record, load_meta, trim_labels  # noqa: E402
 from common.records import read  # noqa: E402
 
 # 학습에 쓰는 feat_host 숫자 특징 (신원/시각 제외)
@@ -33,7 +33,10 @@ FEATURES = [
 # 공격 구간과 겹치기만 하고 흔적이 없는 창(예: 배경 패킷 3개만 있는 창)은 라벨 잡음이라
 # train.py가 기본으로 뺍니다. 라벨 자체는 P2 기준 그대로 둡니다.
 EVIDENCE = {
-    "arp_spoof": ("arp_rep", "arp_grat", "arp_req"),
+    # ARP 스푸핑의 흔적은 위조 '응답'. 요청(arp_req)은 정상 호스트도 늘 보내므로 넣지 않음
+    # (넣었더니 mixed_arp_spoof 공격자의 평범한 ARP 요청 창까지 공격으로 배워, 정상 호스트의
+    #  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐함. 13주차 데이터)
+    "arp_spoof": ("arp_rep", "arp_grat"),
     "dns_spoof": ("dns_resp",),
     "dhcp_rogue": ("dhcp_offer", "dhcp_ack"),
     "dhcp_starve": ("dhcp_discover",),
@@ -48,8 +51,11 @@ def has_evidence(rec: dict, label: str) -> bool:
 
 
 def _labels(run_dir: Path) -> list:
+    """labels.jsonl. 회피 공격은 capture/label.py와 같이 실제 흔적 구간으로 줄인다."""
     f = run_dir / "labels.jsonl"
-    return list(read(f)) if f.exists() else []
+    labels = list(read(f)) if f.exists() else []
+    f1 = run_dir / "features_1s.jsonl"
+    return trim_labels(labels, list(read(f1)) if f1.exists() else [])
 
 
 def label_info(rec: dict, labels: list, known=frozenset()) -> dict:
@@ -107,7 +113,7 @@ def build(run_dirs):
     return X, y, meta
 
 
-def all_runs() -> list:
-    base = ROOT / "data" / "runs"
+def all_runs(base: Path | None = None) -> list:
+    base = Path(base) if base else ROOT / "data" / "runs"
     return [d for d in sorted(base.glob("*/"))
             if (d / "features_1s.jsonl").exists() or (d / "features_5s.jsonl").exists()]

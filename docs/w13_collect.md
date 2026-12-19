@@ -71,6 +71,8 @@ arp_spoof 1.60/1.71, dhcp_rogue 1.03/1.11, syn_flood 4.46/4.50, port_scan 1.52/1
 - **P2·P3 — 라벨 구간**: `port_scan_slow` 10개는 공격 흔적이 라벨 시작보다 약 30초 늦게 시작하고
   약 15초 일찍 끝남(흔적 없는 공격 창이 생김). `arp_spoof_slow`·`mixed_arp_spoof`도 흔적이
   라벨 끝보다 몇 초 일찍 끝남.
+  → 12/7 보정: `port_scan_slow`는 nmap `-T1`(프로브 간격 15초) 때문에 62초 중 SYN이 2번뿐. 데이터셋을 만들 때
+  라벨을 실제 흔적 구간으로 줄이도록 `capture/label.py`를 고침(원본 `labels.jsonl`은 그대로, `--no-trim`으로 끌 수 있음).
 - **P3·P5 — 회피 비교**: 규칙이 놓친 `port_scan_slow`, `mixed_attack`, `mac_flood_slow`,
   `dhcp_starve_slow` 40개 실험이 규칙 vs AI 비교의 대상.
 - 같은 토폴로지와 같은 공격 설정의 반복이므로, 10회 모두 같은 결과인 것을 다른 망에서도

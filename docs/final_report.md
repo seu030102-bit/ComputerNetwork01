@@ -1,0 +1,357 @@
+# AI-Based LAN Security Platform: Final Report
+
+**Course**: Computer Networks, Korea University Sejong  
+**Team**: Five Guys  
+**Date**: 2026-12-09
+
+---
+
+## 1. Introduction
+
+Modern Ethernet LANs rely on protocols—ARP, DHCP, and TCP/IP—that contain no built-in
+authentication. An attacker on the same broadcast domain can silently intercept traffic
+(ARP spoofing), exhaust address pools (DHCP starvation), or flood switch forwarding
+tables (MAC flooding), without authentication ever failing. These attacks are well-known
+yet remain unmitigated on typical campus or home networks.
+
+This project builds an end-to-end platform that (1) captures and parses raw traffic in
+real time, (2) detects six attack classes with both rule-based and ML-based detectors,
+(3) blocks confirmed attackers via an SDN OpenFlow controller, and (4) presents live
+alerts on a web dashboard. A key research question is how much an AI detector improves
+coverage over hand-written rules, especially against *evasion variants* (slow-rate and
+mixed-traffic attacks) that stay below rule thresholds.
+
+<!-- source: docs/w13_collect.md, capture/README.md, docs/data-format.md -->
+
+---
+
+## 2. System Design
+
+```
+┌──────────┐  raw packets   ┌──────────────┐  feat_host  ┌──────────┐
+│  Mininet │ ─────────────▶ │ capture/     │ ──────────▶ │ rules/   │ alerts_rule.jsonl
+│ topology │  (veth sniffer)│ live.py      │             │ detect.py│
+└──────────┘                │ fastparse.py │             └──────────┘
+                            │ extract.py   │  feat_host  ┌──────────┐
+                            └──────────────┘ ──────────▶ │ model/   │ alerts_ai.jsonl
+                                                          │ live_infer│
+                                                          └──────────┘
+                                                               │
+                                            ┌──────────────────▼──────────────┐
+                                            │ eval/hybrid.py                   │
+                                            │ alerts_hybrid.jsonl (OR / AND)   │
+                                            └──────────────────┬───────────────┘
+                                                               │
+                              ┌────────────────────────────────▼────────┐
+                              │  sdn/l2_switch.py (OS-Ken + OpenFlow 1.3)│
+                              │  pre_drop / block / unblock              │
+                              └────────────────────────────────┬─────────┘
+                                                               │ actions.jsonl
+                              ┌────────────────────────────────▼────────┐
+                              │  dashboard/app.py (Streamlit)            │
+                              │  dashboard/notify.py (Discord webhook)   │
+                              └──────────────────────────────────────────┘
+```
+
+Each layer writes self-describing JSON records (data-format v2.4); the evaluation
+scripts re-use the same records for offline comparison.
+
+<!-- source: README files in each module; docs/data-format.md -->
+
+---
+
+## 3. Implementation
+
+### 3.1 Capture and Feature Extraction (P2)
+
+`capture/live.py` opens a raw socket on the Mininet switch interface and dispatches
+packets to `fastparse.py`, a pure-stdlib parser that runs at **73,259 pps** offline
+(×14 vs. scapy). Features are aggregated into 1-second and 5-second windows
+(`feat_host`, `feat_seg`) and written to `features_*.jsonl`. Feature recording latency
+is **310–370 ms median** (includes the mandatory 0.3-second window-end wait).
+
+`capture/clip.py` and `capture/live.py --clip` save alert-associated pcap snippets
+(5 s before/after each alert) for offline analysis.
+
+<!-- source: capture/README.md, PR #15 -->
+
+### 3.2 Rule-Based Detector (P4)
+
+`rules/detect.py` applies seven threshold rules (R1–R7) covering ARP conflicts (R1),
+unsolicited ARP replies (R2), new-MAC burst (R3), DHCP rogue offer (R4), DHCP
+discover/chaddr flood (R5), port scan breadth (R6), and SYN rate (R7). Each rule fires
+within 1–2 seconds of attack onset. Rules reliably detect standard variants but miss
+*slow* variants that stay below their thresholds.
+
+<!-- source: capture/FEATURES.md, docs/w13_collect.md -->
+
+### 3.3 AI Detector (P3)
+
+`model/train.py` trains a Random Forest classifier (200 trees, `class_weight="balanced"`)
+on `feat_host` features from w11 (21 runs). `model/infer.py` runs inference at
+**8.9 ms per judgment** (median, real-time Mininet). The model generalises to slow
+variants (mac_flood_slow, dhcp_starve_slow) that rules miss entirely.
+
+TreeSHAP via `evidence.top_features` explains each alert's dominant features.
+
+<!-- source: model/README.md, PR #18 (open) -->
+
+### 3.4 Hybrid Detector (P5)
+
+`eval/hybrid.py` merges rule and AI alert streams using OR mode (either fires) or AND
+mode (both fire within 5 s). OR mode maximises recall; AND mode eliminates false
+positives at the cost of losing slow-variant coverage (see § 5).
+
+<!-- source: eval/hybrid.py, eval/results/w14/NOTES.md, PR #21 -->
+
+### 3.5 SDN Controller (P4)
+
+`sdn/l2_switch.py` (OS-Ken, OpenFlow 1.3) installs flow rules in response to
+`alerts_*.jsonl` records. The controller builds an IP-MAC-port binding table from
+DHCP ACKs (`sdn/binding.py`) and installs `pre_drop` rules that drop ARP packets
+inconsistent with the binding table. A `block` action is confirmed once the drop flow
+is installed. `sdn/policy.py` skips blocking when the attacker MAC is unknown
+(affects mac_flood / dhcp_starve where fake MACs are used).
+
+<!-- source: PR #13 (open), PR #19 (open) -->
+
+### 3.6 Dashboard and Notifications (P5)
+
+`dashboard/app.py` (Streamlit) auto-refreshes every 5–30 seconds (file-size polling),
+shows live/historical runs, alert tables, and SDN action logs.
+
+`dashboard/notify.py` posts to a Discord webhook. Alerts with the same (attack,
+attacker) within a configurable window (default 30 s) are **grouped into a single
+message**. Alerts where `evidence.already_blocked = True` are suppressed.
+
+<!-- source: dashboard/app.py, dashboard/notify.py, PR #15 -->
+
+---
+
+## 4. Experiments
+
+### 4.1 Datasets
+
+See `docs/final_results.md` Table A for full numbers.
+
+- **w11** (training): 21 runs (6 attacks + normal), collected 2026-11-21.
+- **w13** (evaluation): 146 runs, 14 attack scenarios (10 runs each) + 6 normal runs
+  (60.3 min total), collected 2026-12-01. Includes 8 *slow* or *mixed-traffic* variants
+  absent from the training set.
+
+Label correctness verified with `capture/verify.py`: 0 failures in both datasets
+(31 warnings in w13, non-critical).
+
+<!-- source: datasets/w11_verify.md, datasets/w13_verify.md, docs/w13_collect.md -->
+
+### 4.2 Evaluation Criteria
+
+Following `docs/data-format.md` §4:
+
+- **True Positive (TP)**: alert whose `attack` matches a label and `ts` falls within
+  `[label.start_ts, label.end_ts + GRACE]` (GRACE = 5 s). Attacker MAC must match or
+  be unspecified.
+- **False Positive (FP)**: any other alert (wrong attack type, outside attack window,
+  or wrong attacker MAC).
+- **Detection rate**: runs with ≥ 1 TP / total runs per scenario.
+- **Detection time**: first TP alert `ts` − `label.start_ts`.
+- **Response time**: first `block` action `ts` − `label.start_ts`.
+
+Implemented in `eval/evaluate.py:classify_alert()` and `eval/response_time.py`.
+
+---
+
+## 5. Results
+
+### 5.1 Scenario-Level Detection (w13, Rule vs. AI vs. Hybrid OR)
+
+See `docs/final_results.md` Table B for the full table.
+Key findings:
+
+- **Standard attacks** (arp_spoof, dhcp_rogue, dhcp_starve, syn_flood, port_scan,
+  mac_flood): all three detectors achieve 10/10 on the standard variant.
+- **Slow evasion** (dhcp_starve_slow, mac_flood_slow): rule 0/10, AI **10/10**,
+  hybrid **10/10**. The hybrid (OR) absorbs AI coverage.
+- **Undetected** (mixed_attack, port_scan_slow): all detectors 0/10. See § 6.
+
+![Detection Rate Chart](../eval/results/w14/detect_rate.png)
+<!-- source: eval/results/w14/detect_rate.png, PR #21 -->
+
+### 5.2 Evasion Coverage Summary (40 runs across 4 evasion scenarios)
+
+| Detector | Detection (40 runs) |
+|---|---|
+| rule | 0 / 40 |
+| AI | **20 / 40** |
+| hybrid (OR) | **20 / 40** |
+
+P3 fair comparison on 98 attack runs held out from training (rule alone vs AI alone,
+PR #18, unmerged): rule **58/98**, AI **74/98**.
+
+<!-- source: eval/results/w14/NOTES.md, PR #18 (open), PR #21 -->
+
+### 5.3 False Positives
+
+Normal region FP = 0 for all three detectors across 60.3 minutes of normal traffic.
+
+Non-zero FP in Table B are **in-window misclassifications** (correct attack window,
+wrong attack type): dhcp_starve AI → `dhcp_rogue` label mismatch (5 / 36 FP);
+port_scan AI → `syn_flood` label mismatch (6 FP).
+
+<!-- source: eval/results/w14/NOTES.md, eval/evaluate.py:classify_alert() -->
+
+### 5.4 OR vs. AND Hybrid
+
+| Mode | Total alerts (146 runs) | Key trade-off |
+|---|---|---|
+| OR | 622 | Keeps slow-variant coverage |
+| AND | 338 | Zero FP, but loses dhcp_starve_slow & mac_flood_slow (10/10 → 0/10) |
+
+AND requires both rule and AI to fire within 5 s; since rule is blind to slow variants,
+AND cannot confirm AI-only alerts.
+
+<!-- source: eval/results/w14/NOTES.md -->
+
+### 5.5 Detection and Response Times
+
+Detection time medians from w13 (10 runs/scenario):
+
+| Scenario | rule (s) | AI (s) | hybrid (s) |
+|---|---|---|---|
+| arp_spoof | 1.19 | 1.19 | 1.19 |
+| dhcp_rogue | 1.12 | 1.12 | 1.12 |
+| mac_flood | 1.25 | 1.19 | 1.19 |
+| mac_flood_slow | — | **1.17** | 1.17 |
+| syn_flood | 1.35 | 1.19 | 1.19 |
+| syn_flood_slow | 7.98 | **3.43** | 3.43 |
+| port_scan | 0.41 | 1.19 | 0.41 |
+
+Response times (blocking): from one-off demo rehearsal (`docs/w13_collect.md`);
+detection → block gap ≤ 0.2 s for arp_spoof / dhcp_rogue / syn_flood / port_scan.
+
+**[TODO: response_time.md will be updated once `rehearsal.py --repeat 3` data is collected]**
+
+<!-- source: eval/results/w15/response_time.md, docs/w13_collect.md -->
+
+### 5.6 Throughput
+
+| Metric | Value |
+|---|---|
+| Offline parsing throughput | 73,259 pps (×14 vs. scapy) |
+| Real-time loss-free limit | 20,000 pps (veth, tcpreplay) |
+| Lab network peak | 4,184 pps |
+| Safety margin | 5–10× |
+| Feature recording latency (median) | 310–370 ms |
+| AI inference per judgment (median) | 8.9 ms |
+
+<!-- source: capture/README.md (PR #15), model/README.md, PR #18 (open) -->
+
+---
+
+## 6. Discussion
+
+### Where Rules Suffice
+
+For the six standard attack classes (arp_spoof, dhcp_rogue, dhcp_starve, syn_flood,
+port_scan, mac_flood), rules achieve 10/10 detection with 0 FP and 1–1.5 s detection
+latency. Rules fire immediately from per-host feature windows without model loading or
+threshold tuning. For resource-constrained deployments, rules alone may be sufficient.
+
+### Where AI Is Necessary
+
+Two slow evasion variants (mac_flood_slow, dhcp_starve_slow) produce 0 rule alerts
+across all 10 runs; the RF model detects both at 10/10 with similar detection latency
+(1.17–1.22 s), because it identifies the statistical fingerprint of MAC flooding even
+at low rate. The hybrid OR detector inherits this coverage automatically.
+
+### Pre-emptive Blocking
+
+PR #13 (P4, unmerged) builds an IP-MAC-port binding table from DHCP ACKs
+(`sdn/binding.py`) and installs `pre_drop` OpenFlow rules that silently drop ARP
+packets inconsistent with the binding table—before any post-hoc block decision.
+PR #19 (P1, unmerged) separately exempts the gateway and DHCP server from post-hoc
+blocking to prevent legitimate infrastructure hosts from being blocked.
+
+### Limitations
+
+1. **mac_flood / dhcp_starve cannot be blocked**: fake MAC addresses prevent
+   `sdn/policy.py` from resolving the switch port. Both detectors flag the attack; SDN
+   does not act. Resolution requires port-based lookup (P2/P4 future work).
+   Source: `docs/w13_collect.md`.
+
+2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
+   For port_scan_slow, traces start ~30 s after the label start
+   (`datasets/w13_verify.md`). mixed_attack is a slow scan hidden in background
+   traffic; features barely separate it from normal (`model/README.md`, PR #18).
+
+3. **Single topology, single attacker**: all 146 w13 runs use six hosts (h1–h4, gw,
+   dhcp) on one switch s1, with h4 as attacker. Results cannot be directly generalised
+   to larger or differently structured networks.
+
+4. **Small training set**: rf_w11 was trained on 21 runs (6 attacks + normal). The 8
+   slow/mixed variants in w13 were unseen at training time; generalisation relies on
+   feature overlap with standard variants.
+
+---
+
+## 7. Conclusion
+
+We built a complete pipeline—traffic capture, rule detection, RF-based AI detection,
+hybrid merging, SDN blocking, and dashboard—on a Mininet LAN testbed covering 14
+attack scenarios (146 evaluation runs). In the P3 fair comparison on 98 attack runs
+held out from training, rule alone achieves 58/98 and AI alone 74/98 (PR #18,
+unmerged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
+rule detects 0/40, rising to 20/40 with hybrid OR
+(`eval/results/w14/NOTES.md`). Zero false positives on normal traffic are maintained
+across all three detectors. Detection latency is consistently under 2 seconds for
+standard attacks, and the capture pipeline handles 5–10× the lab network load.
+
+Open problems—fake-MAC blocking, mixed-traffic fingerprinting, and label-offset
+correction—remain as future work.
+
+---
+
+## Contributions
+
+| Member | Role | Key Work |
+|---|---|---|
+| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
+| P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
+| P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
+| P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
+| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML |
+
+---
+
+## Reproducibility
+
+```bash
+# 1. Extract datasets
+tar xzf datasets/w11_lab.tar.gz     # → data/runs/   (21 runs)
+tar xzf datasets/w13_lab.tar.gz     # → data/w13_runs/ (146 runs)
+
+# 2. Train AI model (w11 only, kitsune excluded)
+python3 model/train.py --all --exclude-run kitsune --tag w11
+
+# 3. Run AI inference on w13
+for d in data/w13_runs/*/; do
+  python3 model/infer.py "$d" --model model/rf_w11.joblib
+done
+
+# 4. Build hybrid alerts (OR mode)
+for d in data/w13_runs/*/; do
+  python3 eval/hybrid.py "$d" --mode or
+done
+
+# 5. Generate evaluation reports
+python3 eval/report.py data/w13_runs/*/ --week w14 --group scenario --out eval/results/w14
+python3 eval/response_time.py data/w13_runs/*/ --out eval/results/w15
+
+# 6. Run all tests
+python3 -m unittest discover -s tests
+```
+
+Required packages: `scikit-learn joblib matplotlib pytest`  
+Optional: `shap` (for SHAP evidence in AI alerts)
+
+<!-- [TODO: add exact package versions from requirements.txt once consolidated] -->

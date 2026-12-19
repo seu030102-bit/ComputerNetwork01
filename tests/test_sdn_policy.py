@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from common.records import endpoint, make, read  # noqa: E402
 from sdn.apply_alerts import load_alerts, record_offline  # noqa: E402
 from sdn.policy import (  # noqa: E402
-    BlockDeduper, block_spec, dpid_for, make_block_action,
+    BlockDeduper, block_spec, dpid_for, infra_macs, is_allowlisted, make_block_action,
 )
 
 T = 1763357400.0
@@ -24,6 +24,26 @@ def alert(attack="arp_spoof", attacker=ATK, aid="rule-1", ts=T):
     return make("alert", ts=ts, alert_id=aid, detector="rule", source="x",
                 attack=attack, score=1.0, attacker=attacker, victim=None,
                 feature_ts=ts, win=1, summary="", evidence={})
+
+
+class TestInfraProtected(unittest.TestCase):
+    def test_infra_macs_from_hosts(self):
+        from env.hosts import HOSTS
+        m = infra_macs(HOSTS)
+        self.assertEqual(m, {"00:00:00:00:00:fe", "00:00:00:00:00:fd"})  # 게이트웨이·DHCP만
+        self.assertNotIn("00:00:00:00:00:04", m)                          # 공격자·클라이언트는 아님
+
+    def test_ai_dhcp_rogue_on_real_server_is_exempt(self):
+        # 12/7: AI가 정상 DHCP 서버를 dhcp_rogue로 판정한 경보. 차단 명세는 나오지만 면제돼야 함
+        from env.hosts import HOSTS
+        a = alert("dhcp_rogue", endpoint("00:00:00:00:00:fd", "10.0.0.253", "s1", 6))
+        spec = block_spec(a)
+        self.assertIsNotNone(spec)
+        self.assertTrue(is_allowlisted(spec["mac"], infra_macs(HOSTS)))
+
+    def test_attacker_not_exempt(self):
+        from env.hosts import HOSTS
+        self.assertFalse(is_allowlisted(block_spec(alert())["mac"], infra_macs(HOSTS)))
 
 
 class TestBlockSpec(unittest.TestCase):

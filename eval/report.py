@@ -67,19 +67,25 @@ def _load_raw(run_dir: Path) -> dict:
     return {"labels": labels, "alerts": alerts, "meta": meta}
 
 
-def aggregate(results: list[dict]) -> dict:
-    """evaluate_run() 결과 목록을 공격 종류 × 탐지기로 집계.
+def aggregate(results: list[dict], group: str = "attack") -> dict:
+    """evaluate_run() 결과 목록을 공격 종류(또는 시나리오) × 탐지기로 집계.
+
+    group="attack"  (기본): r["attacks"][0] 을 키로 사용, 정상은 "(normal)".
+    group="scenario": r["scenario"] 필드를 키로 사용.
+                      필드가 없으면 attack 방식으로 대체.
 
     반환 형식:
-        { attack_key: { detector: {detected, attacks, det_times, fp_normals, resp_times} } }
-    정상 실험은 "(normal)" 키로 묶습니다.
+        { group_key: { detector: {detected, attacks, det_times, fp_normals, resp_times} } }
     """
     agg: dict = defaultdict(lambda: defaultdict(lambda: {
         "detected": 0, "attacks": 0,
         "det_times": [], "resp_times": [], "fp_normals": [],
     }))
     for r in results:
-        atk_key = r["attacks"][0] if r["attacks"] else "(normal)"
+        if group == "scenario" and r.get("scenario"):
+            atk_key = r["scenario"]
+        else:
+            atk_key = r["attacks"][0] if r["attacks"] else "(normal)"
         for det, m in r["per_det"].items():
             g = agg[atk_key][det]
             g["detected"] += m["detected"]
@@ -486,6 +492,8 @@ def main() -> None:
     p.add_argument("run_dirs", nargs="*", help="실험 폴더 경로들")
     p.add_argument("--week", default="w00", help="주차 태그 (기본: w00)")
     p.add_argument("--out", help="출력 폴더 경로 (기본: eval/results/<week>)")
+    p.add_argument("--group", choices=["attack", "scenario"], default="attack",
+                   help="집계 기준: attack(기본, attacks[0]) 또는 scenario(meta.json의 scenario)")
     args = p.parse_args()
 
     dirs = [Path(d) for d in args.run_dirs]
@@ -505,13 +513,21 @@ def main() -> None:
         except Exception as exc:
             print(f"[report] 경고: {d.name} 평가 실패 — {exc}")
             continue
+        if args.group == "scenario":
+            meta_f = d / "meta.json"
+            if meta_f.exists():
+                try:
+                    meta = json.loads(meta_f.read_text(encoding="utf-8"))
+                    r["scenario"] = meta.get("scenario", "")
+                except Exception:
+                    pass
         results.append(r)
         raw_map[r["run"]] = _load_raw(d)
 
     if not results:
         sys.exit("유효한 실험 결과가 없습니다.")
 
-    agg = aggregate(results)
+    agg = aggregate(results, group=args.group)
 
     # ── 차트 생성 ─────────────────────────────────────────────────────────────
     pngs: dict[str, str] = {
