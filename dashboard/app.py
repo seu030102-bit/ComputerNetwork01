@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from dashboard.load import (  # noqa: E402
     action_rows, alert_rows, file_sizes, is_live, list_runs, summarize,
+    load_llm_analysis, save_llm_analysis,
 )
 
 _REFRESH_DEFAULT = 5
@@ -26,6 +27,80 @@ _REFRESH_DEFAULT = 5
 
 def _run_label(run_dir: Path, live: bool) -> str:
     return f"🔴 {run_dir.name}" if live else run_dir.name
+
+
+def _llm_panel(run_dir: Path, alert_row_list: list[dict]) -> None:
+    """경보 한 건을 고르면 LLM 설명을 생성·표시하는 패널.
+
+    - "설명 생성" 버튼을 눌렀을 때만 analyze()를 호출한다(자동 갱신 시 호출 금지).
+    - 저장된 결과가 있으면 버튼 없이도 표시한다.
+    - 키가 없으면 "키 없음 → 템플릿" 안내를 보여 준다.
+    """
+    st.subheader("LLM 경보 설명")
+    if not alert_row_list:
+        st.info("경보가 없어 LLM 설명을 생성할 수 없습니다.")
+        return
+
+    # 경보 선택 (alert_id 기준)
+    alert_ids = [str(r.get("근거", ""))[:0] or f"idx-{i}"
+                 for i, r in enumerate(alert_row_list)]
+    # alert_rows()가 alert_id를 직접 노출하지 않으므로 load_alerts로 재로딩
+    from dashboard.load import load_alerts as _load_alerts  # noqa: PLC0415
+    alerts = _load_alerts(run_dir)
+    if not alerts:
+        return
+    id_labels = [f"{a.get('attack','-')} | {a.get('detector','-')} | {a.get('alert_id','-')}"
+                 for a in alerts]
+    sel_idx = st.selectbox("경보 선택", range(len(id_labels)),
+                           format_func=lambda i: id_labels[i],
+                           key="llm_alert_sel")
+    sel_alert = alerts[sel_idx]
+    aid = sel_alert.get("alert_id", f"idx-{sel_idx}")
+
+    saved = load_llm_analysis(run_dir)
+
+    if aid in saved:
+        _show_llm_result(saved[aid])
+        return
+
+    # 아직 분석 결과 없음 → 버튼
+    from llm.analyst import make_client, analyze, find_block  # noqa: PLC0415
+    from dashboard.load import _load as _dl  # noqa: PLC0415
+
+    has_key = make_client() is not None
+    if not has_key:
+        st.info("API 키(ANTHROPIC_API_KEY 또는 ~/.anthropic_key)가 없습니다. "
+                "버튼을 누르면 규칙 기반 템플릿으로 설명을 생성합니다.")
+
+    if st.button("설명 생성", key="llm_gen_btn"):
+        client = make_client()  # 키 없으면 None
+        actions = _dl(run_dir, "actions.jsonl")
+        block = find_block(aid, actions)
+        with st.spinner("분석 중…"):
+            result = analyze(sel_alert, client, block=block)
+        result["analysis_ts"] = time.time()
+        save_llm_analysis(run_dir, result)
+        _show_llm_result(result)
+
+
+def _show_llm_result(r: dict) -> None:
+    source_label = "LLM" if r.get("source") == "llm" else "템플릿"
+    ts_str = ""
+    if r.get("analysis_ts"):
+        import datetime  # noqa: PLC0415
+        ts_str = f" | 분석 시각 {datetime.datetime.fromtimestamp(r['analysis_ts']).strftime('%H:%M:%S')}"
+    st.caption(f"작성: {source_label} | 신뢰도: {r.get('confidence','-')}{ts_str}")
+    st.write(r.get("summary", ""))
+    pts = r.get("evidence_points") or []
+    if pts:
+        st.write("**근거:**")
+        for p in pts:
+            st.write(f"- {p}")
+    st.write(f"**권고:** {r.get('recommendation','')}")
+    warnings = r.get("warnings") or []
+    if warnings:
+        for w in warnings:
+            st.warning(w)
 
 
 def main() -> None:
@@ -120,6 +195,9 @@ def main() -> None:
     # --- 호스트 구성 ---
     with st.expander("호스트 구성"):
         st.dataframe(s["hosts"], use_container_width=True)
+
+    # --- LLM 설명 패널 ---
+    _llm_panel(run_dir, rows)
 
     # --- 자동 갱신 ---
     if auto_refresh:
