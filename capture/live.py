@@ -135,10 +135,11 @@ class RuleBridge:
                 self.suppressed += 1
                 return
             if why:
-                # 탐지보다 차단(예: pre_drop)이 먼저였던 경우: 공격 사실은 대시보드·평가에
-                # 남겨야 하므로 첫 경보만 기록하고, 이미 막혔으니 SDN으로는 안 보냄
+                # 탐지보다 차단이 먼저였던 경우: 공격 사실은 대시보드·평가에 남겨야 하므로
+                # 첫 경보는 기록한다. 완전 차단(block)이면 SDN으로 안 보내지만, pre_drop은
+                # ARP만 버리므로 첫 경보는 SDN으로 보내 사후 차단(block)까지 이어지게 한다.
                 alert["evidence"] = {**alert.get("evidence", {}), "already_blocked": why}
-                to_sdn = False
+                to_sdn = why.startswith("pre_drop")
         self.emitted.add(key)
         write(self.out, alert)
         if self.inbox is not None and to_sdn:

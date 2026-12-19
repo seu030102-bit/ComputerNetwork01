@@ -44,6 +44,13 @@ from common.records import _COUNTS_HOST, _COUNTS_SEG, read  # noqa: E402
 FAKE_MAC_ATTACKS = {"mac_flood", "dhcp_starve"}
 MIN_OVERLAP = 0.5
 
+# 느린(회피) 공격은 라벨 구간(공격 프로세스 시작~종료)보다 실제 흔적이 훨씬 짧다.
+# 예: port_scan_slow는 nmap -T1(프로브 간격 15초)이라 62초 중 SYN이 2번뿐이고,
+# 라벨의 2/3가 공격 흔적 없는 창에 붙는다. 이런 라벨은 실제 흔적 구간으로 줄여서 쓴다.
+TRIM_ATTACKS = {"port_scan"}
+TRIM_MIN_GAP = 3.0   # 흔적이 라벨 양끝에서 이만큼(초) 이상 떨어져 있을 때만 줄임
+TRIM_PAD = 2.5       # 줄인 구간 양쪽 여유. 5초 창이 흔적을 품으면 겹침이 0.5 이상이 되는 최소값
+
 HOST_FEATURES = _COUNTS_HOST + ["top_dst_share"]
 SEG_FEATURES = list(_COUNTS_SEG)
 
@@ -68,6 +75,34 @@ def load_labels(run_dir: Path) -> list[dict]:
 def load_features(run_dir: Path, win: int) -> list[dict]:
     f = run_dir / f"features_{win}s.jsonl"
     return list(read(f)) if f.exists() else []
+
+
+def trim_labels(labels: list[dict], feats_1s: list[dict]) -> list[dict]:
+    """회피(evasive) 공격 라벨을 실제 흔적 구간으로 줄인 사본. 원본 시각은 orig_*_ts에 남김.
+
+    흔적 = 공격자 MAC의 tcp_syn > 0 인 1초 창. 흔적이 없거나 양끝 차이가
+    TRIM_MIN_GAP 미만이면 라벨을 그대로 둔다.
+    """
+    out = []
+    for lab in labels:
+        if not lab.get("evasive") or lab.get("attack") not in TRIM_ATTACKS:
+            out.append(lab)
+            continue
+        s, e, mac = lab["start_ts"], lab["end_ts"], lab["attacker"]["mac"]
+        hits = [r for r in feats_1s
+                if r.get("type") == "feat_host" and r["host"]["mac"] == mac
+                and r.get("tcp_syn", 0) > 0 and r["ts"] >= s and r["ts"] - r["win"] <= e]
+        if not hits:
+            out.append(lab)
+            continue
+        first = min(r["ts"] - r["win"] for r in hits)
+        last = max(r["ts"] for r in hits)
+        if first - s < TRIM_MIN_GAP and e - last < TRIM_MIN_GAP:
+            out.append(lab)
+            continue
+        out.append({**lab, "start_ts": max(s, first - TRIM_PAD), "end_ts": min(e, last + TRIM_PAD),
+                    "orig_start_ts": s, "orig_end_ts": e})
+    return out
 
 
 def scenario_attack(meta: dict) -> str:
@@ -132,10 +167,12 @@ def label_record(rec: dict, labels: list[dict], known: set[str]) -> dict:
     }
 
 
-def rows_for_run(run_dir: Path, rep: int = 0) -> dict[str, list[dict]]:
+def rows_for_run(run_dir: Path, rep: int = 0, trim: bool = True) -> dict[str, list[dict]]:
     """실험 하나 → {"host_1s": [...], "host_5s": [...], "seg_1s": [...], "seg_5s": [...]}."""
     meta = load_meta(run_dir)
     labels = load_labels(run_dir)
+    if trim:
+        labels = trim_labels(labels, load_features(run_dir, 1))
     known = known_macs(meta)
     base = {"run_id": meta.get("run_id", run_dir.name),
             "scenario": meta.get("scenario"), "rep": rep}
@@ -180,7 +217,7 @@ def repetition_index(run_dirs: list[Path]) -> dict[Path, int]:
     return rep
 
 
-def build(run_dirs: list[Path], out_dir: Path) -> dict[str, Counter]:
+def build(run_dirs: list[Path], out_dir: Path, trim: bool = True) -> dict[str, Counter]:
     """CSV 4개를 쓰고 파일별 라벨 개수를 돌려줍니다."""
     out_dir.mkdir(parents=True, exist_ok=True)
     reps = repetition_index(run_dirs)
@@ -198,7 +235,7 @@ def build(run_dirs: list[Path], out_dir: Path) -> dict[str, Counter]:
             if not (d / "features_1s.jsonl").exists():
                 skipped.append(d.name)
                 continue
-            for name, rows in rows_for_run(d, reps.get(d, 0)).items():
+            for name, rows in rows_for_run(d, reps.get(d, 0), trim).items():
                 for r in rows:
                     writers[name].writerow(r)
                     counts[name][r["label"] if not r["ambiguous"] else "(경계)"] += 1
@@ -221,13 +258,15 @@ def main() -> None:
     p.add_argument("--runs-dir", default=str(ROOT / "data" / "runs"),
                    help="--all 이 볼 폴더 (기본 data/runs)")
     p.add_argument("--out", default=str(ROOT / "data" / "dataset"))
+    p.add_argument("--no-trim", action="store_true",
+                   help="회피 공격 라벨을 실제 흔적 구간으로 줄이지 않음 (예전 방식)")
     a = p.parse_args()
     run_dirs = [Path(r) for r in a.runs]
     if a.all:
         run_dirs += find_runs(Path(a.runs_dir))
     if not run_dirs:
         p.error("실험 폴더를 주거나 --all 을 쓰세요")
-    counts = build(run_dirs, Path(a.out))
+    counts = build(run_dirs, Path(a.out), trim=not a.no_trim)
     for name, c in counts.items():
         total = sum(c.values())
         detail = ", ".join(f"{k} {v}" for k, v in c.most_common())

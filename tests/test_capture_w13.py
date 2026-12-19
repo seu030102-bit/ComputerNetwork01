@@ -121,7 +121,10 @@ class TestRuleBridgeSuppress(Base):
         self.assertIn("pre_drop", alerts[0]["evidence"]["already_blocked"])
         self.assertEqual(len(rd(self.tmp / "alerts_suppressed.jsonl")), 2)
         self.assertEqual(bridge.suppressed, 2)
-        self.assertEqual((sdn / "inbox.jsonl").read_text(encoding="utf-8"), "")  # 다시 안 막음
+        # pre_drop은 ARP만 막으므로 첫 경보는 SDN으로 보내 사후 차단까지 이어지게 한다(1건만)
+        sent = rd(sdn / "inbox.jsonl")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["alert_id"], alerts[0]["alert_id"])
 
     def test_without_block_all_alerts_go_to_inbox(self):
         from capture.live import RuleBridge
