@@ -226,12 +226,21 @@ Detection time medians from w13 (10 runs/scenario):
 | syn_flood_slow | 7.98 | **3.43** | 3.43 |
 | port_scan | 0.41 | 1.19 | 0.41 |
 
-Response times (blocking): from one-off demo rehearsal (`docs/w13_collect.md`);
-detection → block gap ≤ 0.2 s for arp_spoof / dhcp_rogue / syn_flood / port_scan.
+Response times (w14 real-time experiment, rule detector, 5 runs each,
+`run_demo.sh --live --controller=remote`, OS-Ken PR #19):
 
-**[TODO: response_time.md will be updated once `rehearsal.py --repeat 3` data is collected]**
+| Attack | Response time (s) avg [min–max] | Det→block (s) avg | Notes |
+|---|---|---|---|
+| arp_spoof | 1.65 [1.53–1.82] | 0.10 | |
+| dhcp_rogue | 1.69 [1.55–1.83] | 0.11 | |
+| port_scan | 0.98 [0.73–1.59] | 0.03 | |
+| syn_flood | 4.66 [3.61–5.64] | 0.10 | |
+| mac_flood | 1.98 [1.74–2.65] | 0.06 | port-level (`sdn/portwatch.py`) |
+| dhcp_starve | 1.84 [1.62–1.99] | 0.12 | port-level (`sdn/portwatch.py`) |
 
-<!-- source: eval/results/w15/response_time.md, docs/w13_collect.md -->
+All six attacks: 5/5 blocks. Detection → block gap ≤ 0.12 s across all attacks.
+
+<!-- source: eval/results/w14/response_time.md -->
 
 ### 5.6 Throughput
 
@@ -274,10 +283,10 @@ blocking to prevent legitimate infrastructure hosts from being blocked.
 
 ### Limitations
 
-1. **mac_flood / dhcp_starve cannot be blocked**: fake MAC addresses prevent
-   `sdn/policy.py` from resolving the switch port. Both detectors flag the attack; SDN
-   does not act. Resolution requires port-based lookup (P2/P4 future work).
-   Source: `docs/w13_collect.md`.
+1. **mac_flood / dhcp_starve blocked by ingress port (port-level, may block other hosts
+   on the same port)**: `sdn/portwatch.py` resolves the switch port from `packet_in`
+   ingress port. 10/10 blocks in lab (port per switch port; other hosts sharing the same
+   port are also blocked). Source: `eval/results/w14/response_time.md`.
 
 2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
    For port_scan_slow, traces start ~30 s after the label start
