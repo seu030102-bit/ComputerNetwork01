@@ -126,7 +126,7 @@ message**. Alerts where `evidence.already_blocked = True` are suppressed.
 
 <!-- source: dashboard/app.py, dashboard/notify.py, PR #15 -->
 
-### 3.7 LLM Analyst (P5)
+### 3.7 LLM Analyst (P1 analyst PR #20, P5 client/panel/cost PR #25)
 
 `llm/analyst.py` sends one alert at a time to the Claude API (model controlled by
 `LLM_MODEL`, default `claude-haiku-5-5`) and returns a Korean explanation,
@@ -139,16 +139,25 @@ or the response contains MAC/IP addresses not present in the input, that alert
 falls back to a rule-based template (`source: "template"`). If every call in a run
 fails, the result file is **not overwritten** and the script exits with code 3.
 
-Safeguards: per-run call cap (`LLM_MAX_CALLS`, default 10), per-call timeout,
-retry on transient errors (Exception only), and a JSON call log (`llm_calls.jsonl`).
+Safeguards: daily call cap (`LLM_MAX_CALLS`, default 50, counted from today's
+entries in the call log, so it holds across restarts), per-call timeout, up to
+2 retries (1 s, 2 s) on timeout, 429 and 5xx only; authentication and request
+errors are not retried; Ctrl+C is not caught. Call metadata is written to
+`data/llm_logs/calls.jsonl`; prompts, responses and keys are not logged.
 Infrastructure hosts (gateway, DHCP server) are shielded: if the identified attacker
 MAC matches an infra host, the recommendation is overwritten with "do not block,
 verify false positive".
 
+The dashboard LLM panel (`dashboard/app.py`) loads a cached result from
+`llm_analysis.jsonl` on render; the API is called only when the user clicks
+"설명 생성" and the result is saved back to the cache. Discord alerts include up
+to two sentences of the saved LLM summary (🤖 prefix) appended after the alert
+description (`dashboard/notify.py:format_alert`).
+
 Cost and latency figures require a live API key; run `bash llm/run.sh` and check
 `eval/results/w14/llm_demo.md` for results once collected.
 
-<!-- source: llm/README.md, docs/llm-format.md -->
+<!-- source: llm/client.py, llm/analyst.py -->
 
 ---
 
@@ -350,11 +359,11 @@ mixed-traffic fingerprinting—remain as future work.
 
 | Member | Role | Key Work |
 |---|---|---|
-| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
+| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo; live response-time measurement (w14, 5 runs × 6 attacks), fake-MAC port blocking (`sdn/portwatch.py`), LLM analyst (PR #20) |
 | P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
 | P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
 | P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
-| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML; response-time table (w14, all 6 attacks blocked via portwatch.py); LLM analyst advisory layer |
+| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML; w15 response-time summary from P1's w14 measurements; LLM client, dashboard LLM panel, Discord LLM summary, cost/latency tool (PR #25) |
 
 ---
 
