@@ -8,10 +8,12 @@
     sudo python3 env/rehearsal.py                # 발표용 장면
     sudo python3 env/rehearsal.py --set all      # 공격 6종 전부 + 회피 장면
     sudo python3 env/rehearsal.py --repeat 3     # 같은 묶음을 3번 (흔들리는 장면 찾기)
+    sudo python3 env/rehearsal.py --set ai       # AI 장면 (먼저 bash model/build_demo_model.sh)
 
 판정
   block  : 공격 시작 뒤 경보가 나고, 차단(ok=true)이 설치되어야 통과
   evade  : 규칙이 놓치는 것을 보여 주는 장면. 경보가 없어야 "대본대로"
+  ai     : run_demo.sh --ai. 규칙은 경보가 없고, 실시간 AI 경보가 나고, 차단(ok=true)이 설치되어야 통과
 결과: data/demo_logs/rehearsal-<시각>.md
 """
 
@@ -38,6 +40,9 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("dhcp_rogue", "block", "가짜 DHCP 서버를 탐지하고 차단"),
         ("syn_flood", "block", "SYN flood를 탐지하고 차단"),
         ("port_scan_slow", "evade", "느린 스캔은 규칙을 피함 → AI 비교가 필요한 이유"),
+    ],
+    "ai": [
+        ("dhcp_starve_slow", "ai", "느린 DHCP 고갈은 규칙이 놓침 → 실시간 AI가 탐지하고 공격자 포트를 차단"),
     ],
     "all": [
         ("arp_spoof", "block", "ARP 스푸핑"),
@@ -67,8 +72,11 @@ class Result:
 
 
 def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
-          actions: list[dict], run_dir: str = "") -> Result:
-    """기록만 보고 장면 판정. 시간은 공격 시작(label.start_ts) 기준 초."""
+          actions: list[dict], run_dir: str = "",
+          rule_alerts: list[dict] | None = None) -> Result:
+    """기록만 보고 장면 판정. 시간은 공격 시작(label.start_ts) 기준 초.
+
+    expect="ai" 장면은 alerts가 AI 경보이고, rule_alerts(규칙 경보)는 비어 있어야 한다."""
     if not labels:
         return Result(scenario, expect, False, len(alerts), None, None,
                       "label 없음", run_dir)
@@ -76,6 +84,9 @@ def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
     attacker = (labels[0].get("attacker") or {})
     during = sorted(a["ts"] for a in alerts if a["ts"] >= start)
     early = len(alerts) - len(during)
+    rule = rule_alerts or []
+    rule_during = [a for a in rule if a["ts"] >= start]
+    early += len(rule) - len(rule_during)
     # 정상 호스트를 막았다면 시연 실패: MAC이 있으면 MAC, 없으면 포트로 비교
     blocks = [a for a in actions if a.get("action") == "block" and a.get("ok")]
     wrong = [b for b in blocks if not _same_target(b.get("target") or {}, attacker)]
@@ -91,6 +102,13 @@ def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
     if expect == "block":
         if detect is None:
             problems.append("경보 없음")
+        if block is None:
+            problems.append("차단 없음")
+    elif expect == "ai":
+        if rule_during:
+            problems.append(f"규칙이 탐지함 {len(rule_during)}건 (AI 장면 대본 수정 필요)")
+        if detect is None:
+            problems.append("AI 경보 없음")
         if block is None:
             problems.append("차단 없음")
     elif during:
@@ -110,8 +128,9 @@ def _records(path: Path) -> list[dict]:
 
 
 def run_scene(scenario: str, expect: str) -> Result:
+    ai = expect == "ai"   # AI 장면: 실험 중 실시간 AI(live_infer)도 함께
     cmd = [str(ROOT / "run_demo.sh"), scenario, "--live", "--controller=remote",
-           "--no-model", "--quiet"]
+           "--ai" if ai else "--no-model", "--quiet"]
     r = subprocess.run(["bash", *cmd], cwd=ROOT, capture_output=True, text=True)
     m = RUN_LINE.search(r.stdout)
     if r.returncode != 0 or not m:
@@ -119,9 +138,13 @@ def run_scene(scenario: str, expect: str) -> Result:
         return Result(scenario, expect, False, 0, None, None,
                       f"run_demo.sh 실패(exit {r.returncode}): {tail[0][:120]}", "")
     d = ROOT / m.group(1)
-    return judge(scenario, expect, _records(d / "labels.jsonl"),
-                 _records(d / "alerts_rule.jsonl"), _records(d / "actions.jsonl"),
-                 m.group(1))
+    rule = _records(d / "alerts_rule.jsonl")
+    if ai:
+        return judge(scenario, expect, _records(d / "labels.jsonl"),
+                     _records(d / "alerts_ai.jsonl"), _records(d / "actions.jsonl"),
+                     m.group(1), rule_alerts=rule)
+    return judge(scenario, expect, _records(d / "labels.jsonl"), rule,
+                 _records(d / "actions.jsonl"), m.group(1))
 
 
 def to_markdown(results: list[Result]) -> str:
