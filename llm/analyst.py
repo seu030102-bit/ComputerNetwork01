@@ -171,12 +171,18 @@ _SYSTEM = (
     "당신은 네트워크 보안 분석가다. 경보 한 건(JSON)을 받아 한국어로 설명한다.\n"
     "규칙: 입력에 없는 사실을 만들지 말 것. 차단 여부를 결정하지 말고 권고만 쓸 것.\n"
     '아래 JSON만 출력(코드블록·설명 금지): {"summary": str, "evidence_points": [str, ...최대 4개], '
-    '"confidence": "높음|중간|낮음", "recommendation": str}'
+    '"confidence": "높음|중간|낮음", "recommendation": str}\n'
+    "context가 있으면: series는 경보 근거 창 앞뒤 값(t=근거 창 기준 상대 초), baseline은 평소 수준(중앙값), "
+    "lan은 그 시점 LAN 전체, related는 근처 다른 경보, blocked는 이미 차단된 상태다. "
+    "평소보다 얼마나 튀었는지로 오탐 가능성을 판단할 것."
 )
 
 
-def build_prompt(alert: dict) -> str:
-    """API로 나가는 내용. 필요한 필드만 뽑는다."""
+def build_prompt(alert: dict, context: dict | None = None) -> str:
+    """API로 나가는 내용. 필요한 필드만 뽑는다.
+    context: capture/llm_context.py가 만든 입력(같은 필드 + context, 용량·익명화 처리됨). 있으면 그대로 보낸다."""
+    if context is not None:
+        return json.dumps(context, ensure_ascii=False)
     a = alert.get("attacker") or {}
     ev = dict(alert.get("evidence") or {})
     if isinstance(ev.get("top_features"), list):
@@ -242,15 +248,16 @@ _MAC_RE = re.compile(r"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}(?![
 _IP_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])")
 
 
-def invented_ids(alert: dict, got: dict) -> set[str]:
+def invented_ids(alert: dict, got: dict, context: dict | None = None) -> set[str]:
     """응답에 나왔지만 입력(보낸 프롬프트)에는 없는 MAC·IP."""
-    given = build_prompt(alert).lower()
+    given = build_prompt(alert, context).lower()
     text = " ".join([got["summary"], got["recommendation"], *got["evidence_points"]]).lower()
     found = set(_MAC_RE.findall(text)) | set(_IP_RE.findall(text))
     return {x for x in found if x not in given}
 
 
-def analyze(alert: dict, client=None, model: str | None = None, block: dict | None = None) -> dict:
+def analyze(alert: dict, client=None, model: str | None = None, block: dict | None = None,
+            context: dict | None = None) -> dict:
     """경보 한 건 분석. client가 None이면 템플릿. 호출이 실패해도 예외 없이 템플릿을 돌려준다."""
     base = template_analysis(alert, block)
     if client is None:
@@ -258,14 +265,14 @@ def analyze(alert: dict, client=None, model: str | None = None, block: dict | No
     try:
         resp = client.messages.create(
             model=model or os.environ.get("LLM_MODEL", DEFAULT_MODEL), max_tokens=500,
-            system=_SYSTEM, messages=[{"role": "user", "content": build_prompt(alert)}])
+            system=_SYSTEM, messages=[{"role": "user", "content": build_prompt(alert, context)}])
         text = "".join(getattr(b, "text", "") for b in resp.content)
         got = parse_llm_json(text)
     except Exception as exc:  # noqa: BLE001  네트워크·인증·형식 오류 모두 템플릿으로
         global LAST_ERROR
         LAST_ERROR = getattr(exc, "error_type", None) or type(exc).__name__
         got = None
-    if got is None or invented_ids(alert, got):
+    if got is None or invented_ids(alert, got, context):
         return base
     return _apply_infra_guard(alert, {**base, **got, "source": "llm"})
 
@@ -313,6 +320,8 @@ def main() -> int:
     p.add_argument("--first", action="store_true", help="실험마다 첫 경보만")
     p.add_argument("--attack", help="이 공격 종류의 경보만")
     p.add_argument("--detector", choices=("rule", "ai", "hybrid"), help="이 탐지기의 경보만")
+    p.add_argument("--context", action="store_true",
+                   help="실험 폴더 경보에 앞뒤 특징 컨텍스트를 붙여 보냄 (capture/llm_context.py, P2)")
     p.add_argument("--out")
     a = p.parse_args()
     client = None if a.no_llm else make_client()
@@ -332,8 +341,13 @@ def main() -> int:
                   if (not a.attack or x["attack"] == a.attack)
                   and (not a.detector or x["detector"] == a.detector)]
         actions = list(read(d / "actions.jsonl")) if (d / "actions.jsonl").exists() else []
+        run = None
+        if a.context:
+            from capture.llm_context import Run  # noqa: PLC0415
+            run = Run(d)
         for al in (alerts[:1] if a.first else alerts):
-            items.append(analyze(al, client, block=find_block(al.get("alert_id"), actions)))
+            items.append(analyze(al, client, block=find_block(al.get("alert_id"), actions),
+                                 context=run.context(al) if run else None))
     n_llm = sum(r["source"] == "llm" for r in items)
     print(f"[llm] {len(items)}건 중 LLM 작성 {n_llm}건, 템플릿 {len(items) - n_llm}건", file=sys.stderr)
     if client is not None and items and n_llm == 0:
