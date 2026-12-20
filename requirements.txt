@@ -1,0 +1,14 @@
+# 파이브 가이즈 LAN 보안 플랫폼 — Python 패키지 (pip install -r requirements.txt)
+# 확인: 2026-12-20, Ubuntu 24.04 / Python 3.12.3 에서 python3 -m unittest discover -s tests 통과.
+# scikit-learn 외에는 그때 시험한 버전을 주석으로 적었습니다. 팀 VM의 버전은 `pip freeze` 로 확인하세요.
+scikit-learn==1.7.2   # 학습·임계치 결과가 이 버전 기준 (model/README.md)
+numpy                 # 시험: 2.5.4
+joblib                # 시험: 1.6.0
+scapy                 # 시험: 2.8.0
+matplotlib            # 시험: 3.11.2
+streamlit             # 대시보드(dashboard/app.py). 이 환경에서는 시험하지 못함
+
+# 선택
+#   shap       경보 근거 SHAP 설명 (model/README.md: 가상환경에 설치)
+#   anthropic  LLM 분석가 실제 호출 (llm/run.sh)
+# apt 로 설치: mininet openvswitch-switch python3-os-ken (sdn/README.md)

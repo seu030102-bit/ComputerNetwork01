@@ -279,7 +279,7 @@ else{sd.className="chip s-det "+(p.attack?"gry":(t>0?"grn":"gry"));$("span",sd).
 const blk=p.actions.filter(a=>a.t<=t&&(a.action==="block"||a.action==="pre_drop"));
 for(const h in p.nodes)p.nodes[h].lock.setAttribute("opacity",blk.some(b=>b.who===h)?1:0);
 if(blk.length){const b=blk[0];sb.className="chip s-blk red";$("span",sb).textContent=`${b.who} ${b.action==="pre_drop"?"사전 차단":"차단"} · 시작 후 ${p.win?fmt(b.t-p.win[0]):fmt(b.t)}`}
-else if(!p.actions.length&&p.attack&&first){sb.className="chip s-blk gry";$("span",sb).textContent=first.who.includes("불가")?"차단 불가 (가짜 MAC이라 막을 포트를 모름)":"차단 기록 없음 (오프라인 실험)"}
+else if(!p.actions.length&&p.attack&&first){sb.className="chip s-blk gry";$("span",sb).textContent="차단 기록 없음 (오프라인 실험)"}
 else if(p.attack&&!first&&p.win&&t>p.win[1]+2){sb.className="chip s-blk red";$("span",sb).textContent="경보가 없어 차단도 없음"}
 else{sb.className="chip s-blk "+(p.attack?"gry":"grn");$("span",sb).textContent=p.attack?"대기 중":"차단 필요 없음"}
 p.el.classList.toggle("alarm",!!first);p.el.classList.toggle("safe",!p.attack&&t>2)})}

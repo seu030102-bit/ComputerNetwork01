@@ -1,7 +1,7 @@
 # 데모 리허설과 영상 촬영 대본 (P1, 14주차)
 
-발표 흐름: **공격 재현 → 탐지 → 자동 차단 → 규칙이 놓치는 공격**.
-README의 흐름에 있는 "사전 차단"과 "숨는 공격도 AI가 잡음"은 아래
+발표 흐름: **공격 재현 → 탐지 → 자동 차단 → 규칙이 놓치는 공격 → 그 공격을 AI가 탐지·차단**.
+AI 장면(5)은 `--ai`로 실행합니다. README의 "사전 차단"은 아래
 [추가 장면](#추가-장면-확인된-뒤에만-넣기) 조건이 충족된 뒤에 넣습니다.
 
 ## 1. 촬영 전 점검
@@ -13,9 +13,11 @@ sudo python3 env/selfcheck.py                 # 전부 [OK]
 python3 -m unittest discover -s tests         # 전부 OK
 sudo python3 env/rehearsal.py                 # 발표용 장면 전부 "통과"
 sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장면 찾기
+bash model/build_demo_model.sh                # AI 장면용 모델 만들기 (처음 한 번, 약 10초)
+sudo python3 env/rehearsal.py --set ai --repeat 3   # AI 장면 3회 (장면당 약 1분 30초)
 ```
 
-- [ ] 리허설 결과표(`data/demo_logs/rehearsal-*.md`)가 전부 통과
+- [ ] 리허설 결과표(`data/demo_logs/rehearsal-*.md`)가 전부 통과 (`--set ai` 표 포함)
 - [ ] 다른 Mininet 실험·수집이 돌고 있지 않음 (`run.py`는 시작할 때 Mininet을 정리함)
 - [ ] 노트북 전원 연결, 절전 해제, 알림 끄기
 - [ ] 화면에 디스코드 웹훅 URL, API 키, 개인 정보가 보이지 않음
@@ -33,8 +35,10 @@ sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장�
 
 ## 3. 장면 대본
 
-명령은 모두 `sudo ./run_demo.sh <시나리오> --live --controller=remote --no-model`.
-장면당 약 1분(워밍업 10초 + 공격 20~60초 + 정리).
+명령은 `sudo ./run_demo.sh <시나리오> --live --controller=remote --no-model`.
+장면 5만 AI를 켭니다: `sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`
+(`--ai`는 `--live`를 포함하고, 실험 중 `model/live_infer.py`가 같은 특징 파일을 읽어 바로 판정합니다).
+장면당 약 1분(워밍업 10초 + 공격 20~60초 + 정리). AI 장면은 공격이 60초라 약 1분 30초.
 
 | # | 시나리오 | 화면에서 보여 줄 것 | 말할 내용 |
 |---|---|---|---|
@@ -43,13 +47,23 @@ sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장�
 | 2 | `dhcp_rogue` | 경보의 공격자 MAC, 차단 기록 | 등록되지 않은 DHCP 서버의 응답을 근거로 판정 |
 | 3 | `syn_flood` | 경보와 차단 | L4 공격도 같은 흐름으로 대응 |
 | 4 | `port_scan_slow` | 경보가 **없는** 대시보드 | 느리게 보내면 임계치 규칙을 피함. AI 비교가 필요한 이유 |
-| 5 | (없음) | 성능표·대응 시간표 | 공격별 탐지율, 오탐, 탐지·차단 시간 |
+| 5 | `dhcp_starve_slow` (`--ai`) | 규칙 경보는 **없고** AI 경보만 → 잠시 뒤 `actions.jsonl`에 포트 block | 느리게 보내 규칙의 임계치를 피하는 DHCP 고갈. 실시간 AI가 탐지하고 같은 SDN 경로로 차단. AI는 회피 공격까지 학습한 모델 |
+| 6 | (없음) | 성능표·대응 시간표 | 공격별 탐지율, 오탐, 탐지·차단 시간 |
 
-장면 5의 표는 `eval/results/`의 최종 결과를 사용합니다. 반복 수집 결과가 확정되기 전에는
+장면 6의 표는 `eval/results/`의 최종 결과를 사용합니다. 반복 수집 결과가 확정되기 전에는
 1회 실행 수치를 발표 수치로 쓰지 않습니다.
 
 ### 장면에서 말할 때 주의
 
+- **AI 장면(5)**: 오프라인 근거는 `model/results/w14_seen.md`(dhcp_starve_slow 규칙 0/3, AI 3/3·오탐 0).
+  모델은 회피 공격까지 학습한 `rf_w14_seen`이라, "숨는 공격을 AI가 전부 잡는다"고 말하지 않습니다.
+  학습하지 않은 회피 유형은 놓칩니다(`model/results/w14_unseen.md`의 port_scan_slow·mixed_attack 0/3).
+- AI 경보는 공격별 임계치(`model/thresholds.json`, 모두 0.95) 이상일 때만 납니다. 터미널의 "임계치 0.5"는 기본값 표시입니다.
+- AI 장면의 탐지는 1~2초지만 **차단은 늦을 수 있습니다**. 가짜 MAC이 10개 쌓여야 포트를 막기 때문에(`sdn/portwatch.py`),
+  느린 공격은 근거가 모일 때까지 기다립니다. 리허설 표의 탐지·차단 시간을 그대로 말합니다.
+- 장면 4(`port_scan_slow`)에서 "AI가 잡는다"고 말하지 않습니다. 오프라인 평가에서는 잡지만(`w14_seen.md`),
+  라이브 `--ai` 실행에서는 경보가 나지 않은 적이 있습니다.
+- `mac_flood_slow`는 실행 환경에 따라 규칙도 잡으므로 AI 장면으로 쓰지 않습니다(리허설이 "규칙이 탐지함"으로 실패 처리).
 - 차단은 **경보가 난 뒤**에 설치되는 사후 차단입니다. 그 전에 지나간 패킷은 막지 못합니다.
 - 차단된 대상의 반복 경보는 `live.py`가 억제하고 `alerts_suppressed.jsonl`에만 남깁니다
   (`run_demo.sh --live --controller=remote`). 대시보드에는 경보가 한 번 보이는 것이 정상입니다.
@@ -62,7 +76,7 @@ sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장�
 | 장면 | 넣는 조건 |
 |---|---|
 | 사전 차단: 위조 ARP가 처음부터 막힘 | 사전 차단이 `main`에 머지되고, 정상 통신 뒤의 위조 ARP와 게이트웨이 선점 상황까지 라이브로 확인 |
-| 규칙이 놓친 공격을 AI가 탐지 | 같은 실험에 대한 AI 결과가 반복 실행으로 확인됨 (학습에 쓰지 않은 실험) |
+| 규칙이 놓친 공격을 AI가 탐지 | 장면 5로 반영됨. 촬영 전 `--set ai --repeat 3` 전부 통과 |
 | LLM 분석가 설명 | `llm/analyst.py`가 Claude API로 경보 한 건의 설명·근거·권고를 만듦. **실제 응답 검증 후에만** 영상에 넣음 (`eval/results/w14/llm_demo.md`의 작성자가 `llm`인지 확인) |
 
 ## 5. 촬영과 대안

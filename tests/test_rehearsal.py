@@ -52,6 +52,31 @@ class TestJudge(unittest.TestCase):
         self.assertTrue(judge("port_scan_slow", "evade", LABELS, [], []).ok)
         self.assertFalse(judge("port_scan_slow", "evade", LABELS, [alert(130.0)], []).ok)
 
+    def test_ai_scene_passes_when_only_ai_detects_and_blocks(self):
+        r = judge("dhcp_starve_slow", "ai", LABELS, [alert(101.4)], [block(101.6, mac=None)],
+                  rule_alerts=[])
+        self.assertTrue(r.ok)
+        self.assertAlmostEqual(r.detect_s, 1.4)
+        self.assertAlmostEqual(r.block_s, 1.6)
+
+    def test_ai_scene_fails_when_rule_also_detects(self):
+        r = judge("dhcp_starve_slow", "ai", LABELS, [alert(101.4)], [block(101.6, mac=None)],
+                  rule_alerts=[alert(102.0)])
+        self.assertFalse(r.ok)
+        self.assertIn("규칙이 탐지함", r.note)
+
+    def test_ai_scene_needs_ai_alert_and_block(self):
+        r = judge("dhcp_starve_slow", "ai", LABELS, [], [], rule_alerts=[])
+        self.assertFalse(r.ok)
+        self.assertIn("AI 경보 없음", r.note)
+        self.assertIn("차단 없음", r.note)
+
+    def test_ai_scene_counts_alert_before_attack(self):
+        r = judge("dhcp_starve_slow", "ai", LABELS, [alert(101.4)], [block(101.6, mac=None)],
+                  rule_alerts=[alert(95.0)])
+        self.assertFalse(r.ok)
+        self.assertIn("공격 전 경보 1개", r.note)
+
     def test_missing_label_fails(self):
         self.assertFalse(judge("arp_spoof", "block", [], [], []).ok)
 
@@ -59,7 +84,7 @@ class TestJudge(unittest.TestCase):
         for scenes in SETS.values():
             for name, expect, _ in scenes:
                 self.assertIn(name, SCENARIOS)
-                self.assertIn(expect, ("block", "evade"))
+                self.assertIn(expect, ("block", "evade", "ai"))
         text = to_markdown([judge("port_scan_slow", "evade", LABELS, [], [])])
         self.assertIn("통과 1 / 1", text)
 

@@ -17,12 +17,16 @@
 #   --controller=remote   OS-Ken(osken-manager sdn.l2_switch)을 자동으로 띄워 붙임
 #   --live                 실험 중 실시간 캡처·규칙 판정 (+remote면 실시간 차단)
 #   --no-model             AI 추론(model/infer.py) 생략
+#   --ai                   실험 중 실시간 AI 판정(model/live_infer.py)도 함께 돌림 (--live 자동 포함).
+#                          규칙이 놓치는 공격을 AI가 잡는 장면용. 모델은 bash model/build_demo_model.sh 로 만듦
+#                          (AI_MODEL, AI_THRESHOLDS 환경변수로 바꿀 수 있음)
 #   --quiet                진행 메시지 생략, 마지막 요약만 출력
 #
 # 예:
 #   sudo ./run_demo.sh arp_spoof
 #   sudo ./run_demo.sh mixed_attack --controller=remote
 #   sudo ./run_demo.sh arp_spoof --live --controller=remote   # 12주차 완료 기준 시연
+#   sudo ./run_demo.sh mac_flood_slow --ai --controller=remote   # 15주차: 규칙은 놓치고 AI가 잡는 장면
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -32,6 +36,9 @@ CONTROLLER="ovs"
 RUN_MODEL=1
 QUIET=0
 LIVE=0
+AI=0
+AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
+AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
 
 for a in "$@"; do
   case "$a" in
@@ -40,12 +47,22 @@ for a in "$@"; do
     --no-model) RUN_MODEL=0 ;;
     --quiet) QUIET=1 ;;
     --live) LIVE=1 ;;
+    --ai) AI=1; LIVE=1 ;;
     --*) echo "모르는 옵션: $a" >&2; exit 2 ;;
     *) SCENARIO="$a" ;;
   esac
 done
 
 log() { [ "$QUIET" -eq 1 ] || echo "$@"; }
+
+if [ "$AI" -eq 1 ]; then
+  if [ "$RUN_MODEL" -eq 0 ]; then
+    echo "--ai 와 --no-model 은 같이 쓸 수 없습니다." >&2; exit 2
+  fi
+  if [ ! -f "$AI_MODEL" ]; then
+    echo "AI 모델 없음: $AI_MODEL — bash model/build_demo_model.sh 로 먼저 만드세요." >&2; exit 1
+  fi
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "root 권한이 필요합니다: sudo ./run_demo.sh $SCENARIO" >&2
@@ -56,12 +73,18 @@ export PYTHONPATH="$PWD"
 
 OSKEN_PID=""
 LIVE_PID=""
+AI_PID=""
 # 로그는 /tmp 밖에 둠: run.py의 Mininet 정리(cleanup)가 /tmp/*.log 를 지움
 LOG_DIR="$PWD/data/demo_logs"
 mkdir -p "$LOG_DIR"
 LIVE_LOG="$LOG_DIR/live.log"
 OSKEN_LOG="$LOG_DIR/osken.log"
+AI_LOG="$LOG_DIR/live_ai.log"
 cleanup() {
+  if [ -n "$AI_PID" ]; then
+    kill "$AI_PID" 2>/dev/null || true
+    wait "$AI_PID" 2>/dev/null || true
+  fi
   if [ -n "$LIVE_PID" ]; then
     kill "$LIVE_PID" 2>/dev/null || true
     wait "$LIVE_PID" 2>/dev/null || true
@@ -79,6 +102,8 @@ if [ "$CONTROLLER" = "remote" ]; then
     exit 1
   fi
   mkdir -p data/sdn
+  # 지난 실행이 사용자에게 돌려준 파일은 fs.protected_regular 때문에 root가 다시 못 열므로 지우고 새로 만든다
+  rm -f /tmp/run_demo_sdn_inbox.jsonl /tmp/run_demo_sdn_actions.jsonl
   : > /tmp/run_demo_sdn_inbox.jsonl
   : > /tmp/run_demo_sdn_actions.jsonl
   log "[demo] OS-Ken 컨트롤러 시작 (sdn.l2_switch)"
@@ -103,6 +128,17 @@ if [ "$LIVE" -eq 1 ]; then
   log "[demo] 실시간 캡처 대기 시작 (capture/live.py, 로그: $LIVE_LOG)"
   python3 capture/live.py "${LIVE_ARGS[@]}" >"$LIVE_LOG" 2>&1 &
   LIVE_PID=$!
+fi
+
+if [ "$AI" -eq 1 ]; then
+  # live.py가 쓰는 특징 파일을 따라 읽어 바로 판정 (규칙과 같은 inbox/actions를 써서 AI 경보도 차단으로 이어짐)
+  AI_ARGS=(--auto --model "$AI_MODEL")
+  [ -f "$AI_THRESHOLDS" ] && AI_ARGS+=(--thresholds "$AI_THRESHOLDS")
+  [ "$CONTROLLER" = "remote" ] && AI_ARGS+=(--inbox /tmp/run_demo_sdn_inbox.jsonl \
+    --actions /tmp/run_demo_sdn_actions.jsonl)
+  log "[demo] 실시간 AI 판정 대기 시작 (model/live_infer.py, 모델: $AI_MODEL, 로그: $AI_LOG)"
+  python3 model/live_infer.py "${AI_ARGS[@]}" >"$AI_LOG" 2>&1 &
+  AI_PID=$!
 fi
 
 log "[demo] 1/7 실험 실행: $SCENARIO (controller=$CONTROLLER, live=$LIVE)"
@@ -141,6 +177,21 @@ if [ "$LIVE" -eq 1 ]; then
     exit 1
   fi
   log "[demo] 2/7, 3/7 특징 추출·규칙 탐지는 실험 중에 끝남 (live)"
+  if [ "$AI" -eq 1 ]; then
+    for _ in $(seq 1 150); do
+      kill -0 "$AI_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill "$AI_PID" 2>/dev/null || true
+    wait "$AI_PID"
+    AI_RC=$?
+    AI_PID=""
+    [ "$QUIET" -eq 1 ] || cat "$AI_LOG"
+    if [ "$AI_RC" -ne 0 ] || [ ! -f "$RUN_DIR/alerts_ai.jsonl" ]; then
+      echo "[demo] 실시간 AI 판정 실패 (exit $AI_RC). 로그: $AI_LOG" >&2
+      exit 1
+    fi
+  fi
 else
   log "[demo] 2/7 특징 추출"
   python3 capture/extract.py "$RUN_DIR" || { echo "[demo] 특징 추출 실패" >&2; exit 1; }
@@ -149,7 +200,10 @@ else
   python3 rules/detect.py "$RUN_DIR" || { echo "[demo] 규칙 탐지 실패" >&2; exit 1; }
 fi
 
-if [ "$RUN_MODEL" -eq 1 ] && [ -f model/rf.joblib ] && [ -f model/infer.py ]; then
+if [ "$AI" -eq 1 ]; then
+  # 실험 중 live_infer가 alerts_ai.jsonl을 이미 썼으므로, 기본 모델로 다시 돌려 덮어쓰지 않음
+  log "[demo] 4/7 AI 판정은 실험 중에 끝남 (live_infer, 모델 $(basename "$AI_MODEL"))"
+elif [ "$RUN_MODEL" -eq 1 ] && [ -f model/rf.joblib ] && [ -f model/infer.py ]; then
   log "[demo] 4/7 AI 추론"
   python3 model/infer.py "$RUN_DIR" || log "[demo] AI 추론 건너뜀(오류, 계속 진행)"
 else

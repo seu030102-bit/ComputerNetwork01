@@ -94,13 +94,27 @@ variants (mac_flood_slow, dhcp_starve_slow) that rules miss entirely.
 
 TreeSHAP via `evidence.top_features` explains each alert's dominant features.
 
-<!-- source: model/README.md, PR #18 (open) -->
+The final system (week 14, PR #23) uses a second model, `rf_w14_seen`, trained on the w13
+lab runs **including the evasion scenarios** (71 training / 30 validation / 45 evaluation
+runs, scikit-learn 1.7.2). One alert threshold per attack type is chosen on the validation
+runs only (all six are 0.95 in `model/thresholds.json`). Training uses lab traffic only;
+the public Kitsune capture serves as an external check. `model/live_infer.py` applies the
+model to the live feature stream during an experiment, and `run_demo.sh --ai` sends its
+alerts to the SDN controller through the same inbox as the rule alerts.
+`bash model/build_demo_model.sh` rebuilds the model and checks the thresholds against the
+repository.
+
+<!-- source: model/README.md, PR #18 (merged) -->
 
 ### 3.4 Hybrid Detector (P5)
 
 `eval/hybrid.py` merges rule and AI alert streams using OR mode (either fires) or AND
 mode (both fire within 5 s). OR mode maximises recall; AND mode eliminates false
 positives at the cost of losing slow-variant coverage (see § 5).
+
+The **final decision criterion** (week 14, PR #23) is OR mode with a per-attack AI
+threshold: an alert fires when the rule detector fires, or when the AI score for the
+predicted attack type reaches that type's tuned threshold (§ 5.7).
 
 <!-- source: eval/hybrid.py, eval/results/w14/NOTES.md, PR #21 -->
 
@@ -113,7 +127,7 @@ inconsistent with the binding table. A `block` action is confirmed once the drop
 is installed. `sdn/policy.py` skips blocking when the attacker MAC is unknown
 (affects mac_flood / dhcp_starve where fake MACs are used).
 
-<!-- source: PR #13 (open), PR #19 (open) -->
+<!-- source: PR #13 (merged), PR #19 (merged) -->
 
 ### 3.6 Dashboard and Notifications (P5)
 
@@ -125,6 +139,39 @@ attacker) within a configurable window (default 30 s) are **grouped into a singl
 message**. Alerts where `evidence.already_blocked = True` are suppressed.
 
 <!-- source: dashboard/app.py, dashboard/notify.py, PR #15 -->
+
+### 3.7 LLM Analyst (P1 analyst PR #20, P5 client/panel/cost PR #25)
+
+`llm/analyst.py` sends one alert at a time to the Claude API (model controlled by
+`LLM_MODEL`, default `claude-haiku-5-5`) and returns a Korean explanation,
+evidence points, confidence level, and response recommendation. The layer is
+**advisory only**: `mode = "approval"` is fixed and the module has no connection
+to the SDN controller.
+
+If the API key is absent, the call times out, the response fails JSON validation,
+or the response contains MAC/IP addresses not present in the input, that alert
+falls back to a rule-based template (`source: "template"`). If every call in a run
+fails, the result file is **not overwritten** and the script exits with code 3.
+
+Safeguards: daily call cap (`LLM_MAX_CALLS`, default 50, counted from today's
+entries in the call log, so it holds across restarts), per-call timeout, up to
+2 retries (1 s, 2 s) on timeout, 429 and 5xx only; authentication and request
+errors are not retried; Ctrl+C is not caught. Call metadata is written to
+`data/llm_logs/calls.jsonl`; prompts, responses and keys are not logged.
+Infrastructure hosts (gateway, DHCP server) are shielded: if the identified attacker
+MAC matches an infra host, the recommendation is overwritten with "do not block,
+verify false positive".
+
+The dashboard LLM panel (`dashboard/app.py`) loads a cached result from
+`llm_analysis.jsonl` on render; the API is called only when the user clicks
+"설명 생성" and the result is saved back to the cache. Discord alerts include up
+to two sentences of the saved LLM summary (🤖 prefix) appended after the alert
+description (`dashboard/notify.py:format_alert`).
+
+Cost and latency figures require a live API key; run `bash llm/run.sh` and check
+`eval/results/w14/llm_demo.md` for results once collected.
+
+<!-- source: llm/client.py, llm/analyst.py -->
 
 ---
 
@@ -186,9 +233,9 @@ Key findings:
 | hybrid (OR) | **20 / 40** |
 
 P3 fair comparison on 98 attack runs held out from training (rule alone vs AI alone,
-PR #18, unmerged): rule **58/98**, AI **74/98**.
+PR #18, merged): rule **58/98**, AI **74/98**.
 
-<!-- source: eval/results/w14/NOTES.md, PR #18 (open), PR #21 -->
+<!-- source: eval/results/w14/NOTES.md, PR #18 (merged), PR #21 -->
 
 ### 5.3 False Positives
 
@@ -226,12 +273,21 @@ Detection time medians from w13 (10 runs/scenario):
 | syn_flood_slow | 7.98 | **3.43** | 3.43 |
 | port_scan | 0.41 | 1.19 | 0.41 |
 
-Response times (blocking): from one-off demo rehearsal (`docs/w13_collect.md`);
-detection → block gap ≤ 0.2 s for arp_spoof / dhcp_rogue / syn_flood / port_scan.
+Response times (w14 real-time experiment, rule detector, 5 runs each,
+`run_demo.sh --live --controller=remote`, OS-Ken PR #19):
 
-**[TODO: response_time.md will be updated once `rehearsal.py --repeat 3` data is collected]**
+| Attack | Response time (s) avg [min–max] | Det→block (s) avg | Notes |
+|---|---|---|---|
+| arp_spoof | 1.65 [1.53–1.82] | 0.10 | |
+| dhcp_rogue | 1.69 [1.55–1.83] | 0.11 | |
+| port_scan | 0.98 [0.73–1.59] | 0.03 | |
+| syn_flood | 4.66 [3.61–5.64] | 0.10 | |
+| mac_flood | 1.98 [1.74–2.65] | 0.06 | port-level (`sdn/portwatch.py`) |
+| dhcp_starve | 1.84 [1.62–1.99] | 0.12 | port-level (`sdn/portwatch.py`) |
 
-<!-- source: eval/results/w15/response_time.md, docs/w13_collect.md -->
+All six attacks: 5/5 blocks. Detection → block gap ≤ 0.12 s across all attacks.
+
+<!-- source: eval/results/w14/response_time.md -->
 
 ### 5.6 Throughput
 
@@ -244,7 +300,27 @@ detection → block gap ≤ 0.2 s for arp_spoof / dhcp_rogue / syn_flood / port_
 | Feature recording latency (median) | 310–370 ms |
 | AI inference per judgment (median) | 8.9 ms |
 
-<!-- source: capture/README.md (PR #15), model/README.md, PR #18 (open) -->
+<!-- source: capture/README.md (PR #15), model/README.md, PR #18 (merged) -->
+
+### 5.7 Final Decision Criterion (Week 14, PR #23)
+
+Thresholds are chosen on validation runs; all numbers below are on the 45 held-out
+evaluation runs (42 attack runs, 24 of them evasion variants). False alarms are counted
+over the whole run, with the normal-region count in parentheses.
+
+| Model / criterion | Detected | Evasion variants | False alarms (normal) |
+|---|---|---|---|
+| rule only | 30 / 42 | 12 / 24 | 0 (0) |
+| `rf_w14_seen`, AI only, threshold 0.5 | 42 / 42 | 24 / 24 | 31 (16) |
+| **`rf_w14_seen`, rule OR AI (tuned) = final criterion** | **42 / 42** | **24 / 24** | **0 (0)** |
+| `w14_unseen` (no evasion scenarios in training), rule OR AI (tuned) | 36 / 42 | 18 / 24 | 10 (0) |
+
+The tuned thresholds remove the 31 false alarms of the default 0.5 without losing a
+detection, but only for the model that saw the evasion scenarios in training. Without
+them (`w14_unseen`), the six missed attack runs are port_scan_slow and mixed_attack
+(0 / 3 each).
+
+<!-- source: model/results/w14_seen.md, model/results/w14_unseen.md, PR #23 -->
 
 ---
 
@@ -264,22 +340,33 @@ across all 10 runs; the RF model detects both at 10/10 with similar detection la
 (1.17–1.22 s), because it identifies the statistical fingerprint of MAC flooding even
 at low rate. The hybrid OR detector inherits this coverage automatically.
 
+The same scene runs live: `run_demo.sh dhcp_starve_slow --ai --controller=remote` starts
+`model/live_infer.py` next to the capture. The rule detector raises no alert, the AI raises
+alerts during the experiment, and the SDN controller installs a port-level block. The
+detection is fast, but the block follows only after `sdn/portwatch.py` has seen at least
+10 forged MACs on the port (`MIN_UNKNOWN_MACS`), so a slow attack is blocked later than it
+is detected.
+
+<!-- [TODO: add detection and block times, and confirm the block, from `sudo python3 env/rehearsal.py --set ai --repeat 3` in the team environment] -->
+
 ### Pre-emptive Blocking
 
-PR #13 (P4, unmerged) builds an IP-MAC-port binding table from DHCP ACKs
+PR #13 (P4, merged) builds an IP-MAC-port binding table from DHCP ACKs
 (`sdn/binding.py`) and installs `pre_drop` OpenFlow rules that silently drop ARP
 packets inconsistent with the binding table—before any post-hoc block decision.
-PR #19 (P1, unmerged) separately exempts the gateway and DHCP server from post-hoc
+PR #19 (P1, merged) separately exempts the gateway and DHCP server from post-hoc
 blocking to prevent legitimate infrastructure hosts from being blocked.
 
 ### Limitations
 
-1. **mac_flood / dhcp_starve cannot be blocked**: fake MAC addresses prevent
-   `sdn/policy.py` from resolving the switch port. Both detectors flag the attack; SDN
-   does not act. Resolution requires port-based lookup (P2/P4 future work).
-   Source: `docs/w13_collect.md`.
+1. **mac_flood / dhcp_starve blocked by ingress port (port-level, may block other hosts
+   on the same port)**: `sdn/portwatch.py` resolves the switch port from `packet_in`
+   ingress port. 10/10 blocks in lab (one host per switch port in the lab; hosts sharing
+   a port would also be blocked). Source: `eval/results/w14/response_time.md`.
 
-2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
+2. **mixed_attack and port_scan_slow**: both detectors achieve 0/10 with rf_w11, and
+   `w14_unseen` still misses them (0/3 each). `rf_w14_seen` detects both 3/3 on held-out
+   runs, but it was trained on these scenarios, and a live `--ai` confirmation is pending.
    For port_scan_slow, traces start ~30 s after the label start
    (`datasets/w13_verify.md`). mixed_attack is a slow scan hidden in background
    traffic; features barely separate it from normal (`model/README.md`, PR #18).
@@ -288,9 +375,11 @@ blocking to prevent legitimate infrastructure hosts from being blocked.
    dhcp) on one switch s1, with h4 as attacker. Results cannot be directly generalised
    to larger or differently structured networks.
 
-4. **Small training set**: rf_w11 was trained on 21 runs (6 attacks + normal). The 8
-   slow/mixed variants in w13 were unseen at training time; generalisation relies on
-   feature overlap with standard variants.
+4. **Small training set, unseen evasion types**: rf_w11 was trained on 21 runs
+   (6 attacks + normal); the 8 slow/mixed variants in w13 were unseen at training time.
+   The final `rf_w14_seen` is trained on 71 w13 runs including the evasion variants, which
+   gives 24/24 on held-out evasion runs, but generalisation to evasion types absent from
+   training is not shown: without them the final criterion detects 18/24 (§ 5.7).
 
 ---
 
@@ -300,14 +389,19 @@ We built a complete pipeline—traffic capture, rule detection, RF-based AI dete
 hybrid merging, SDN blocking, and dashboard—on a Mininet LAN testbed covering 14
 attack scenarios (146 evaluation runs). In the P3 fair comparison on 98 attack runs
 held out from training, rule alone achieves 58/98 and AI alone 74/98 (PR #18,
-unmerged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
+merged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
 rule detects 0/40, rising to 20/40 with hybrid OR
-(`eval/results/w14/NOTES.md`). Zero false positives on normal traffic are maintained
+(`eval/results/w14/NOTES.md`). With the final decision criterion of week 14 (rule OR AI with per-attack thresholds),
+the held-out evaluation detects 42/42 attack runs (24/24 evasion variants) with no false
+alarms, provided the model saw the evasion scenarios in training; without them it detects
+36/42 (§ 5.7). Zero false positives on normal traffic are maintained
 across all three detectors. Detection latency is consistently under 2 seconds for
-standard attacks, and the capture pipeline handles 5–10× the lab network load.
+standard attacks in offline replay (w13, 10 runs/scenario); in real-time experiments
+(w14), syn_flood averages 4.56 s detection time (rule detector, 5 runs). The capture
+pipeline handles 5–10× the lab network load.
 
-Open problems—fake-MAC blocking, mixed-traffic fingerprinting, and label-offset
-correction—remain as future work.
+Open problems—host-level (instead of port-level) blocking for fake-MAC attacks and
+mixed-traffic fingerprinting—remain as future work.
 
 ---
 
@@ -315,11 +409,11 @@ correction—remain as future work.
 
 | Member | Role | Key Work |
 |---|---|---|
-| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo |
+| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo; live response-time measurement (w14, 5 runs × 6 attacks), fake-MAC port blocking (`sdn/portwatch.py`), LLM analyst (PR #20) |
 | P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
 | P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
 | P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
-| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML |
+| P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML; w15 response-time summary from P1's w14 measurements; LLM client, dashboard LLM panel, Discord LLM summary, cost/latency tool (PR #25) |
 
 ---
 
@@ -349,9 +443,13 @@ python3 eval/response_time.py data/w13_runs/*/ --out eval/results/w15
 
 # 6. Run all tests
 python3 -m unittest discover -s tests
+
+# 7. Final model and the AI demo scene (weeks 14-15)
+bash model/build_demo_model.sh        # → model/rf_w14_seen.joblib (thresholds checked)
+sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote
+sudo python3 env/rehearsal.py --set ai --repeat 3
 ```
 
-Required packages: `scikit-learn joblib matplotlib pytest`  
-Optional: `shap` (for SHAP evidence in AI alerts)
-
-<!-- [TODO: add exact package versions from requirements.txt once consolidated] -->
+Required packages: see `requirements.txt` (scikit-learn is pinned to 1.7.2; Mininet, Open vSwitch
+and OS-Ken come from apt).  
+Optional: `shap` (SHAP evidence in AI alerts), `anthropic` (real LLM calls)
