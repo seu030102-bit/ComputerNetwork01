@@ -94,6 +94,16 @@ variants (mac_flood_slow, dhcp_starve_slow) that rules miss entirely.
 
 TreeSHAP via `evidence.top_features` explains each alert's dominant features.
 
+The final system (week 14, PR #23) uses a second model, `rf_w14_seen`, trained on the w13
+lab runs **including the evasion scenarios** (71 training / 30 validation / 45 evaluation
+runs, scikit-learn 1.7.2). One alert threshold per attack type is chosen on the validation
+runs only (all six are 0.95 in `model/thresholds.json`). Training uses lab traffic only;
+the public Kitsune capture serves as an external check. `model/live_infer.py` applies the
+model to the live feature stream during an experiment, and `run_demo.sh --ai` sends its
+alerts to the SDN controller through the same inbox as the rule alerts.
+`bash model/build_demo_model.sh` rebuilds the model and checks the thresholds against the
+repository.
+
 <!-- source: model/README.md, PR #18 (merged) -->
 
 ### 3.4 Hybrid Detector (P5)
@@ -101,6 +111,10 @@ TreeSHAP via `evidence.top_features` explains each alert's dominant features.
 `eval/hybrid.py` merges rule and AI alert streams using OR mode (either fires) or AND
 mode (both fire within 5 s). OR mode maximises recall; AND mode eliminates false
 positives at the cost of losing slow-variant coverage (see § 5).
+
+The **final decision criterion** (week 14, PR #23) is OR mode with a per-attack AI
+threshold: an alert fires when the rule detector fires, or when the AI score for the
+predicted attack type reaches that type's tuned threshold (§ 5.7).
 
 <!-- source: eval/hybrid.py, eval/results/w14/NOTES.md, PR #21 -->
 
@@ -288,6 +302,26 @@ All six attacks: 5/5 blocks. Detection → block gap ≤ 0.12 s across all attac
 
 <!-- source: capture/README.md (PR #15), model/README.md, PR #18 (merged) -->
 
+### 5.7 Final Decision Criterion (Week 14, PR #23)
+
+Thresholds are chosen on validation runs; all numbers below are on the 45 held-out
+evaluation runs (42 attack runs, 24 of them evasion variants). False alarms are counted
+over the whole run, with the normal-region count in parentheses.
+
+| Model / criterion | Detected | Evasion variants | False alarms (normal) |
+|---|---|---|---|
+| rule only | 30 / 42 | 12 / 24 | 0 (0) |
+| `rf_w14_seen`, AI only, threshold 0.5 | 42 / 42 | 24 / 24 | 31 (16) |
+| **`rf_w14_seen`, rule OR AI (tuned) = final criterion** | **42 / 42** | **24 / 24** | **0 (0)** |
+| `w14_unseen` (no evasion scenarios in training), rule OR AI (tuned) | 36 / 42 | 18 / 24 | 10 (0) |
+
+The tuned thresholds remove the 31 false alarms of the default 0.5 without losing a
+detection, but only for the model that saw the evasion scenarios in training. Without
+them (`w14_unseen`), the six missed attack runs are port_scan_slow and mixed_attack
+(0 / 3 each).
+
+<!-- source: model/results/w14_seen.md, model/results/w14_unseen.md, PR #23 -->
+
 ---
 
 ## 6. Discussion
@@ -306,6 +340,15 @@ across all 10 runs; the RF model detects both at 10/10 with similar detection la
 (1.17–1.22 s), because it identifies the statistical fingerprint of MAC flooding even
 at low rate. The hybrid OR detector inherits this coverage automatically.
 
+The same scene runs live: `run_demo.sh dhcp_starve_slow --ai --controller=remote` starts
+`model/live_infer.py` next to the capture. The rule detector raises no alert, the AI raises
+alerts during the experiment, and the SDN controller installs a port-level block. The
+detection is fast, but the block follows only after `sdn/portwatch.py` has seen at least
+10 forged MACs on the port (`MIN_UNKNOWN_MACS`), so a slow attack is blocked later than it
+is detected.
+
+<!-- [TODO: add detection and block times, and confirm the block, from `sudo python3 env/rehearsal.py --set ai --repeat 3` in the team environment] -->
+
 ### Pre-emptive Blocking
 
 PR #13 (P4, merged) builds an IP-MAC-port binding table from DHCP ACKs
@@ -321,7 +364,9 @@ blocking to prevent legitimate infrastructure hosts from being blocked.
    ingress port. 10/10 blocks in lab (one host per switch port in the lab; hosts sharing
    a port would also be blocked). Source: `eval/results/w14/response_time.md`.
 
-2. **mixed_attack and port_scan_slow undetected**: both detectors achieve 0/10.
+2. **mixed_attack and port_scan_slow**: both detectors achieve 0/10 with rf_w11, and
+   `w14_unseen` still misses them (0/3 each). `rf_w14_seen` detects both 3/3 on held-out
+   runs, but it was trained on these scenarios, and a live `--ai` confirmation is pending.
    For port_scan_slow, traces start ~30 s after the label start
    (`datasets/w13_verify.md`). mixed_attack is a slow scan hidden in background
    traffic; features barely separate it from normal (`model/README.md`, PR #18).
@@ -330,9 +375,11 @@ blocking to prevent legitimate infrastructure hosts from being blocked.
    dhcp) on one switch s1, with h4 as attacker. Results cannot be directly generalised
    to larger or differently structured networks.
 
-4. **Small training set**: rf_w11 was trained on 21 runs (6 attacks + normal). The 8
-   slow/mixed variants in w13 were unseen at training time; generalisation relies on
-   feature overlap with standard variants.
+4. **Small training set, unseen evasion types**: rf_w11 was trained on 21 runs
+   (6 attacks + normal); the 8 slow/mixed variants in w13 were unseen at training time.
+   The final `rf_w14_seen` is trained on 71 w13 runs including the evasion variants, which
+   gives 24/24 on held-out evasion runs, but generalisation to evasion types absent from
+   training is not shown: without them the final criterion detects 18/24 (§ 5.7).
 
 ---
 
@@ -344,7 +391,10 @@ attack scenarios (146 evaluation runs). In the P3 fair comparison on 98 attack r
 held out from training, rule alone achieves 58/98 and AI alone 74/98 (PR #18,
 merged). In the P5 evasion-focused comparison (40 runs across 4 evasion scenarios),
 rule detects 0/40, rising to 20/40 with hybrid OR
-(`eval/results/w14/NOTES.md`). Zero false positives on normal traffic are maintained
+(`eval/results/w14/NOTES.md`). With the final decision criterion of week 14 (rule OR AI with per-attack thresholds),
+the held-out evaluation detects 42/42 attack runs (24/24 evasion variants) with no false
+alarms, provided the model saw the evasion scenarios in training; without them it detects
+36/42 (§ 5.7). Zero false positives on normal traffic are maintained
 across all three detectors. Detection latency is consistently under 2 seconds for
 standard attacks in offline replay (w13, 10 runs/scenario); in real-time experiments
 (w14), syn_flood averages 4.56 s detection time (rule detector, 5 runs). The capture
@@ -393,9 +443,13 @@ python3 eval/response_time.py data/w13_runs/*/ --out eval/results/w15
 
 # 6. Run all tests
 python3 -m unittest discover -s tests
+
+# 7. Final model and the AI demo scene (weeks 14-15)
+bash model/build_demo_model.sh        # → model/rf_w14_seen.joblib (thresholds checked)
+sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote
+sudo python3 env/rehearsal.py --set ai --repeat 3
 ```
 
-Required packages: `scikit-learn joblib matplotlib pytest`  
-Optional: `shap` (for SHAP evidence in AI alerts)
-
-<!-- [TODO: add exact package versions from requirements.txt once consolidated] -->
+Required packages: see `requirements.txt` (scikit-learn is pinned to 1.7.2; Mininet, Open vSwitch
+and OS-Ken come from apt).  
+Optional: `shap` (SHAP evidence in AI alerts), `anthropic` (real LLM calls)
