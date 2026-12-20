@@ -102,4 +102,48 @@
 
 ---
 
+## 5. 경보 컨텍스트 슬라이스 (P2, `capture/llm_context.py`)
+
+§1 입력에 `context`를 덧붙인 형식이다. §1 필드는 이름·의미를 바꾸지 않는다(P3 triage·P5 분석가 공용).
+`llm/analyst.py --context`면 이 dict를 그대로 user 메시지로 보낸다(없으면 §1 그대로).
+
+| 필드 | 설명 |
+|---|---|
+| `context.scope` | `host`(공격자 MAC 기준) / `port`(mac_flood·dhcp_starve, 또는 공격자 MAC이 없는 경보: 스위치 포트 기준) |
+| `context.series` | 경보 근거 창 앞 3개·뒤 1개. `t` = 근거 창 기준 **상대 초**. 공격 종류에 맞는 특징 중 0이 아닌 값만 |
+| `context.baseline` | 같은 대상의 이전 창(최대 30개) 중앙값 = 평소 수준. 이전 창이 없으면 없음 |
+| `context.lan` | 근거 창 시점 `active_hosts`, `pkts`, `attacker_share`(공격자 패킷 비율) |
+| `context.related` | ±10초 안의 다른 경보(같은 공격자 또는 같은 공격) 최대 5개: `t`, `detector`, `attack`, `score` |
+| `context.blocked` | 경보 전에 같은 대상이 이미 `block`/`pre_drop`된 경우 `{action, t}` |
+| `context.trimmed` | 용량 상한 때문에 뺀 항목 |
+
+공격별 특징: arp_spoof `arp_req/rep/grat/rep_unsolicited/ip_claims/ip_conflicts`, dhcp_rogue `dhcp_offer/ack`,
+port_scan `tcp_syn, dst_ips, dst_ports, tcp_rst_in, icmp_unreach_in, tcp_synack_in`, syn_flood `bytes, tcp_syn, tcp_synack_in, dst_ips, top_dst_share`,
+dns_spoof `dns_resp`, mac_flood `src_macs, new_src_macs`, dhcp_starve `dhcp_discover, dhcp_chaddrs, dhcp_offer, dhcp_servers` (모두 `pkts` 포함).
+
+### 용량·개인정보 제한
+
+- **상한 1500자**(JSON, 약 500 토큰). 넘으면 `related` → `baseline` → `lan` → 근거 창에서 먼 `series` 창 → evidence의 목록·객체 순으로 뺀다.
+  근거 창(`t=0`)과 §1 숫자 필드는 끝까지 남긴다. w13 경보 408건 기준 평균 675자, 최대 1022자(syn_flood), 줄인 경보 0건.
+- **보내지 않는 것**: 절대 시각, 경보 ID, 요약문, 피해자, 실험 경로·run_id, `extra`(모델 전용 벡터), 패킷 내용·pcap.
+- **MAC/IP**: 공격자 것만 그대로(차단 대상 확인·`invented_ids` 검사용). 나머지는 `meta.json` 역할로
+  `gateway`, `dhcp_server`, `client-N`, 모르는 값은 `other-N`. 지목되지 않은 공격자 역할도 `client-N`으로 숨긴다.
+
+### 예시 (arp_spoof, w13 실험)
+
+```json
+{"attack": "arp_spoof", "detector": "rule", "score": 1.0, "win": 1,
+ "attacker": {"mac": "00:00:00:00:00:04", "ip": "10.0.0.4", "port": 4},
+ "evidence": {"arp_ip_conflicts": 1, "arp_rep_unsolicited": 2},
+ "context": {"scope": "host",
+  "series": [{"t": -3.0, "pkts": 3},
+             {"t": 0.0, "pkts": 5, "arp_req": 3, "arp_rep": 2, "arp_rep_unsolicited": 2, "arp_ip_claims": 1, "arp_ip_conflicts": 1},
+             {"t": 1.0, "pkts": 2, "arp_rep": 2, "arp_rep_unsolicited": 2, "arp_ip_claims": 1, "arp_ip_conflicts": 1}],
+  "baseline": {"pkts": 3},
+  "lan": {"active_hosts": 5, "pkts": 240, "attacker_share": 0.02},
+  "related": [{"t": 10.0, "detector": "rule", "attack": "arp_spoof", "score": 1.0}]}}
+```
+
+---
+
 <!-- source: llm/analyst.py build_prompt(), parse_llm_json(), _apply_infra_guard() -->

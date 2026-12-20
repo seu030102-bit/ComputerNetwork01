@@ -12,6 +12,23 @@ python3 capture/extract.py data/runs/<run_id>
 python3 common/records.py check data/runs/<run_id>
 ```
 
+## 15주차: LLM 입력용 경보 컨텍스트 (`llm_context.py`)
+
+경보 한 건 + 그 실험의 특징 → LLM에 보낼 작은 JSON. `llm/analyst.py` `build_prompt()`와 같은 필드에
+`context`(경보 앞뒤 창 `series`, 평소 수준 `baseline`, LAN 요약 `lan`, 근처 경보 `related`, 이미 차단 `blocked`)를 붙인다.
+형식·제한은 [docs/llm-format.md §5](../docs/llm-format.md).
+
+```bash
+python3 -m capture.llm_context data/runs/<run_id> [--alert-id rule-000001 | --all] [--max-chars 1500]
+python3 -m capture.llm_context data/runs/* --stats          # 크기 통계
+python3 llm/analyst.py data/runs/<run_id> --context          # 분석가에 붙여 보내기 (P5)
+```
+
+- **용량**: 기본 1500자(약 500 토큰) 상한. 넘으면 related → baseline → lan → 먼 창 순서로 줄이고 `context.trimmed`에 남김.
+  w13 실험 146개의 경보 408건: 평균 675자, 최대 1022자, 줄인 경보 0건.
+- **개인정보**: 절대 시각·경보 ID·요약·피해자·`extra`·패킷 내용 없음. 공격자 MAC/IP만 그대로, 나머지 MAC/IP는
+  `gateway`·`dhcp_server`·`client-N`·`other-N`으로 바꿈. pcap은 보내지 않음.
+
 ## 14주차: 공개용 캡처 정리 · ☆ 경보 앞뒤 패킷 pcap
 
 | 파일 | 하는 일 |
