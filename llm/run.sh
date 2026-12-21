@@ -10,16 +10,25 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 KEYFILE="${ANTHROPIC_API_KEY_FILE:-$HOME/.anthropic_key}"
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ ! -s "$KEYFILE" ]; then
+CURSOR_KEYFILE="${CURSOR_API_KEY_FILE:-$HOME/.cursor_key}"
+GEMINI_KEYFILE="${GEMINI_API_KEY_FILE:-$HOME/.gemini_key}"
+if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ ! -s "$KEYFILE" ] \
+   && [ -z "${GEMINI_API_KEY:-}" ] && [ -z "${GOOGLE_API_KEY:-}" ] && [ ! -s "$GEMINI_KEYFILE" ] \
+   && [ -z "${CURSOR_API_KEY:-}" ] && [ ! -s "$CURSOR_KEYFILE" ]; then
   echo "API 키가 없습니다. 아래 중 하나를 하고 다시 실행하세요." >&2
   echo "  1) echo '<키>' > $KEYFILE && chmod 600 $KEYFILE" >&2
   echo "  2) export ANTHROPIC_API_KEY=<키>" >&2
+  echo "  3) echo '<키>' > $GEMINI_KEYFILE && chmod 600 $GEMINI_KEYFILE && export LLM_PROVIDER=gemini" >&2
+  echo "  4) export CURSOR_API_KEY=<키> && export LLM_PROVIDER=cursor" >&2
   exit 1
 fi
 
 VENV="${LLM_VENV:-$HOME/.venvs/llm}"
 [ -x "$VENV/bin/python" ] || { echo "[run] 가상환경 만드는 중: $VENV"; python3 -m venv "$VENV"; }
 "$VENV/bin/python" -c "import anthropic" 2>/dev/null || { echo "[run] anthropic 설치 중"; "$VENV/bin/pip" install -q anthropic; }
+if [ -n "${CURSOR_API_KEY:-}" ] || [ -s "$CURSOR_KEYFILE" ]; then
+  "$VENV/bin/python" -c "import cursor_sdk" 2>/dev/null || { echo "[run] cursor-sdk 설치 중"; "$VENV/bin/pip" install -q cursor-sdk; }
+fi
 
 echo "[run] 단위 테스트 (API 안 부름)"
 "$VENV/bin/python" -m unittest tests.test_llm_analyst 2>&1 | tail -3

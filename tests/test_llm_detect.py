@@ -9,7 +9,9 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from llm.detect import LlmDetector, should_query  # noqa: E402
+from llm.detect import (  # noqa: E402
+    LlmDetector, feature_payload, queue_priority, should_query, suspicion_score,
+)
 from llm.guard import check  # noqa: E402
 
 T = 1796100000.0
@@ -22,17 +24,23 @@ HOST = {
     "tcp_synack_in": 0, "tcp_rst_in": 0, "icmp_unreach_in": 0,
     "dst_ips": 1, "dst_ports": 0, "dns_resp": 0, "top_dst_share": 1.0, "extra": {},
 }
+NORMAL = {
+    **HOST, "pkts": 10, "arp_req": 2, "arp_rep": 2, "arp_rep_unsolicited": 0,
+    "arp_ip_claims": 1, "arp_ip_conflicts": 0, "tcp_syn": 1, "dst_ports": 1,
+}
 
 
 class Fake:
     def __init__(self, payload):
         self.payload = payload
         self.calls = 0
+        self.last_kw = None
         outer = self
 
         class _M:
-            def create(self, **_kw):
+            def create(self, **kw):
                 outer.calls += 1
+                outer.last_kw = kw
                 text = outer.payload if isinstance(outer.payload, str) else json.dumps(outer.payload)
                 return SimpleNamespace(content=[SimpleNamespace(text=text)])
 
@@ -75,6 +83,16 @@ class TestDetect(unittest.TestCase):
                  "arp_rep_unsolicited": 0}
         self.assertFalse(should_query(quiet))
 
+    def test_normal_arp_is_not_queried(self):
+        self.assertFalse(should_query(NORMAL))
+        self.assertEqual(suspicion_score(NORMAL), 0)
+
+    def test_conflict_window_is_queried(self):
+        self.assertTrue(should_query(HOST))
+        self.assertGreater(suspicion_score(HOST), suspicion_score({
+            **HOST, "arp_ip_conflicts": 0, "arp_rep_unsolicited": 5, "win": 5,
+        }))
+
     def test_llm_block_makes_alert(self):
         det = LlmDetector(client=Fake({
             "decision": "attack", "attack": "arp_spoof", "confidence": 0.93,
@@ -95,16 +113,72 @@ class TestDetect(unittest.TestCase):
         self.assertEqual(out["alert"]["attack"], "arp_spoof")
         self.assertEqual(out["alert"]["detector"], "rule")
 
-    def test_unblock_command(self):
+    def test_llm_normal_on_attack_window_falls_back(self):
+        det = LlmDetector(client=Fake({
+            "decision": "normal", "attack": None, "confidence": 0.8,
+            "action": "hold",
+            "target": {"mac": "00:00:00:00:00:04", "port": 4},
+            "reason": "정상으로 보임",
+        }), fallback=True)
+        out = det.feed(HOST)
+        self.assertTrue(out["fallback"])
+        self.assertEqual(out["alert"]["attack"], "arp_spoof")
+        self.assertIsNone(out["unblock"])
+
+    def test_unblock_rejected_while_attack_signals_remain(self):
         det = LlmDetector(client=Fake({
             "decision": "normal", "attack": None, "confidence": 0.8,
             "action": "unblock",
             "target": {"mac": "00:00:00:00:00:04", "port": 4},
             "reason": "정상으로 회복",
-        }), fallback=False)
+        }), fallback=True)
         out = det.feed(HOST)
+        self.assertIsNone(out["unblock"])
+        self.assertTrue(out["fallback"])
+        self.assertEqual(out["alert"]["attack"], "arp_spoof")
+
+    def test_unblock_allowed_on_watched_normal_window(self):
+        fake = Fake({
+            "decision": "normal", "attack": None, "confidence": 0.8,
+            "action": "unblock",
+            "target": {"mac": "00:00:00:00:00:04", "port": 4},
+            "reason": "정상으로 회복",
+        })
+        det = LlmDetector(client=fake, fallback=False)
+        skipped = det.feed(NORMAL)
+        self.assertEqual(skipped["source"], "skip")
+        self.assertEqual(fake.calls, 0)
+        out = det.feed(NORMAL, watch_macs={"00:00:00:00:00:04"})
         self.assertEqual(out["unblock"]["cmd"], "unblock")
         self.assertEqual(out["unblock"]["mac"], "00:00:00:00:00:04")
+        sent = json.loads(fake.last_kw["messages"][0]["content"])
+        self.assertTrue(sent["currently_blocked"])
+
+    def test_payload_marks_unblocked_host(self):
+        payload = feature_payload(NORMAL, currently_blocked=False)
+        self.assertFalse(payload["currently_blocked"])
+        self.assertNotIn("extra", payload)
+
+    def test_recovery_window_outranks_dns_noise(self):
+        dns = {**NORMAL, "dns_resp": 3, "pkts": 8}
+        self.assertGreater(queue_priority(NORMAL, watched=True), suspicion_score(dns))
+        self.assertGreater(suspicion_score(HOST), queue_priority(NORMAL, watched=True))
+        self.assertEqual(queue_priority(NORMAL, watched=False), 0)
+
+    def test_unblock_ignored_when_target_is_not_blocked(self):
+        dns = {**NORMAL, "dns_resp": 3, "pkts": 8, "ts": T + 3}
+        fake = Fake({
+            "decision": "normal", "attack": None, "confidence": 0.8,
+            "action": "unblock",
+            "target": {"mac": "00:00:00:00:00:04", "port": 4},
+            "reason": "정상으로 보임",
+        })
+        det = LlmDetector(client=fake, fallback=False)
+        out = det.feed(dns)
+        self.assertEqual(fake.calls, 1)
+        self.assertIsNone(out["unblock"])
+        sent = json.loads(fake.last_kw["messages"][0]["content"])
+        self.assertFalse(sent["currently_blocked"])
 
 
 if __name__ == "__main__":

@@ -51,6 +51,15 @@ class TestScenarios(unittest.TestCase):
         for s in SCENARIOS.values():
             self.assertTrue(all(isinstance(a, str) for a in s.args), s.name)
 
+    def test_unblock_scenario_keeps_default_arp_spoof(self):
+        base = SCENARIOS["arp_spoof"]
+        long = SCENARIOS["arp_spoof_unblock"]
+        self.assertEqual(base.cooldown, 5.0)
+        self.assertEqual(long.attack, "arp_spoof")
+        self.assertEqual(long.attacker, base.attacker)
+        self.assertEqual(long.args, base.args)
+        self.assertGreaterEqual(long.cooldown, 20.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -131,3 +131,10 @@ class BlockState:
         if mac and alert.get("attack") == "arp_spoof" and self.arp_until.get(mac, 0) > now:
             return f"pre_drop mac={mac}"
         return None
+
+    def watched(self, now: float) -> tuple[set[str], set[int]]:
+        """지금 차단·사전 차단 중인 MAC과 포트."""
+        macs = {m for m, until in self.mac_until.items() if until > now}
+        macs |= {m for m, until in self.arp_until.items() if until > now}
+        ports = {p for p, until in self.port_until.items() if until > now}
+        return macs, ports

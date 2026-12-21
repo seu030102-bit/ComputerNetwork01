@@ -49,6 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from capture.blocked import BlockState  # noqa: E402
+from llm.detect import queue_priority, suspicion_score, watched_target  # noqa: E402
 from capture.clip import AlertClipper  # noqa: E402
 from capture.features import (WINDOWS, FeatureAggregator, hosts_from_env,  # noqa: E402
                               legit_dhcp_from_env)
@@ -176,15 +177,25 @@ class LlmBridge:
         self.emitted: set[tuple] = set()
         self.sup_path = run_dir / "alerts_suppressed.jsonl"
         self.sup_out = None
-        self._q: list[dict] = []
+        self._q: list[tuple[int, int, dict]] = []
+        self._seq = 0
         self._cv = threading.Condition()
         self._stop = False
         self._worker = threading.Thread(target=self._loop, daemon=True)
         self._worker.start()
 
     def feed(self, rec: dict) -> None:
+        watched = False
+        if self.blocked is not None:
+            self.blocked.poll()
+            macs, ports = self.blocked.watched(time.time())
+            watched = watched_target(rec, macs, ports)
         with self._cv:
-            self._q.append(rec)
+            self._seq += 1
+            # 높은 점수 창을 먼저 본다. 같은 점수면 먼저 들어온 창을 본다.
+            # 차단된 대상의 조용한 창은 회복·해제 판단을 위해 잡음 창보다 앞에 둔다.
+            self._q.append((-queue_priority(rec, watched), self._seq, rec))
+            self._q.sort()
             self._cv.notify()
 
     def _loop(self) -> None:
@@ -194,17 +205,37 @@ class LlmBridge:
                     self._cv.wait(0.2)
                 if not self._q and self._stop:
                     return
-                rec = self._q.pop(0)
+                _score, _seq, rec = self._q.pop(0)
             try:
                 self._handle(rec)
             except Exception as exc:  # noqa: BLE001
                 print(f"[live] LLM 판정 오류: {exc!r}", flush=True)
 
     def _handle(self, rec: dict) -> None:
-        got = self.detector.feed(rec)
+        watch_macs: set[str] = set()
+        watch_ports: set[int] = set()
+        if self.blocked is not None:
+            self.blocked.poll()
+            watch_macs, watch_ports = self.blocked.watched(time.time())
+        got = self.detector.feed(rec, watch_macs=watch_macs, watch_ports=watch_ports)
+        brief = got.get("brief") or ""
+        if got.get("source") not in (None, "skip"):
+            print(f"[live] LLM 창 {brief} source={got.get('source')}", flush=True)
         if got.get("unblock") and self.inbox is not None:
-            write(self.inbox, got["unblock"])
-            print(f"[live] LLM 해제 요청 {got['unblock']}", flush=True)
+            ub = got["unblock"]
+            mac = (ub.get("mac") or "").lower()
+            port = ub.get("port")
+            still_attack = suspicion_score(rec) > 0
+            blocked_now = ((mac and mac in watch_macs)
+                           or (port is not None and int(port) in watch_ports))
+            if still_attack:
+                print(f"[live] LLM 해제 거부: 공격 신호가 남은 창 {brief}", flush=True)
+                return
+            if not blocked_now:
+                print(f"[live] LLM 해제 거부: 차단되지 않은 대상 {brief}", flush=True)
+                return
+            write(self.inbox, ub)
+            print(f"[live] LLM 해제 요청 {ub} blocked={blocked_now}", flush=True)
             return
         alert = got.get("alert")
         if not alert:
@@ -240,7 +271,7 @@ class LlmBridge:
         with self._cv:
             self._stop = True
             self._cv.notify()
-        self._worker.join(timeout=15)
+        self._worker.join(timeout=90)
         self.out.close()
         if self.sup_out is not None:
             self.sup_out.close()

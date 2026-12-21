@@ -29,6 +29,7 @@
 #   sudo ./run_demo.sh mixed_attack --controller=remote
 #   sudo ./run_demo.sh arp_spoof --live --controller=remote   # 12주차 완료 기준 시연
 #   sudo ./run_demo.sh mac_flood_slow --ai --controller=remote   # 15주차: 규칙은 놓치고 AI가 잡는 장면
+#   sudo ./run_demo.sh arp_spoof_unblock --llm --controller=remote --no-model  # 공격 후 LLM 해제 확인
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -138,7 +139,15 @@ if [ "$LIVE" -eq 1 ]; then
   [ "$CONTROLLER" = "remote" ] && LIVE_ARGS+=(--inbox /tmp/run_demo_sdn_inbox.jsonl \
     --actions /tmp/run_demo_sdn_actions.jsonl)
   log "[demo] 실시간 캡처 대기 시작 (capture/live.py, 로그: $LIVE_LOG)"
-  python3 capture/live.py "${LIVE_ARGS[@]}" >"$LIVE_LOG" 2>&1 &
+  LIVE_PY=python3
+  if [ "$LLM" -eq 1 ]; then
+    if [ -x "${LLM_PYTHON:-}" ]; then
+      LIVE_PY="$LLM_PYTHON"
+    elif [ -x "$HOME/.venvs/llm/bin/python" ]; then
+      LIVE_PY="$HOME/.venvs/llm/bin/python"
+    fi
+  fi
+  "$LIVE_PY" capture/live.py "${LIVE_ARGS[@]}" >"$LIVE_LOG" 2>&1 &
   LIVE_PID=$!
 fi
 
@@ -176,7 +185,11 @@ log "[demo] 실험 폴더: $RUN_DIR"
 if [ "$LIVE" -eq 1 ]; then
   # live.py는 mon0이 사라지면 남은 창을 내보내고 스스로 끝남
   LIVE_WAIT=150
-  [ "$LLM" -eq 1 ] && LIVE_WAIT=400
+  [ "$LLM" -eq 1 ] && LIVE_WAIT=900
+  # Cursor 에이전트 호출은 더 길어서 live 종료를 더 기다린다
+  if [ "$LLM" -eq 1 ] && { [ "${LLM_PROVIDER:-}" = "cursor" ] || [ -n "${CURSOR_API_KEY:-}" ]; }; then
+    LIVE_WAIT=1800
+  fi
   for _ in $(seq 1 "$LIVE_WAIT"); do
     kill -0 "$LIVE_PID" 2>/dev/null || break
     sleep 0.1

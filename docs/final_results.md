@@ -155,6 +155,7 @@ AI 장면 3회는 `eval/results/w15/rehearsal_ai.md` (통과 1/3).
 | 단일 토폴로지·공격자 반복 | 모든 146개 실험이 동일 토폴로지(h1–h4, gw, dhcp, s1)·공격자 h4. 다른 망 일반화 불확실 |
 | 학습 데이터 소규모 | rf_w11: w11 21개 실험(6종+정상)만. 느린 변형(8종) 훈련셋에 없어 일반화에 의존 |
 | 라벨 오프셋 (port_scan_slow) | 흔적이 라벨 시작보다 ~30s 늦어 흔적 없는 창 발생. `datasets/w13_verify.md` |
+| LLM `--llm` 반복 측정 없음 | Gemini 성공은 ARP 스푸핑 라이브 1회다. 공격 6종·정상 장시간 오탐은 재지 않았다. Cursor SDK 라이브는 호출 지연으로 LLM 경보가 없었다 (`eval/results/w15/llm_live.md`) |
 
 ---
 
@@ -171,3 +172,4 @@ AI 장면 3회는 `eval/results/w15/rehearsal_ai.md` (통과 1/3).
 | — | PR #22, 머지됨 | P5 showcase |
 | — | PR #23, 머지됨 | P3 혼합 판정 기준·임계치 조정 |
 | 15주차 라이브 | `eval/results/w15/live_wsl.md` | 팀 WSL 리허설·사전 차단·DHCP ACK |
+| 15주차 LLM | `eval/results/w15/llm_live.md` | Cursor SDK 라이브는 LLM 경보 없음. Gemini `arp_spoof` 탐지·차단 성공. `arp_spoof_unblock`에서 공격 종료 뒤 공격자 해제 `ok=true` |

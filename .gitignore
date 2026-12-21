@@ -7,4 +7,6 @@ model/metrics*.json
 
 # API 키 파일은 저장소에 올리지 않는다
 .anthropic_key
+.cursor_key
+.gemini_key
 *.key

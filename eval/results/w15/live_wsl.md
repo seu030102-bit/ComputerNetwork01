@@ -16,7 +16,9 @@ AI 장면은 `rf_w14_seen`을 scikit-learn 1.7.2로 만든 뒤, 같은 버전으
 | `arp_spoof --live --controller=remote` | 경보 1건, `pre_drop` 후 `block` |
 | `rehearsal.py --set all` | **8/8 통과** |
 | `rehearsal.py --set ai --repeat 3` | **1/3 통과**. 규칙은 3회 모두 경보 없음. AI는 3회 모두 탐지. 차단은 1회만 성공 |
-| LLM 분석가 실제 Claude 응답 | 이 PC에 API 키가 없어 미검증. `eval/results/w14/llm_demo.md`는 템플릿 7건 |
+| LLM 분석가 실제 Claude 응답 | 이 PC에 Claude 키가 없어 미검증. `eval/results/w14/llm_demo.md`는 템플릿 7건 |
+| LLM `--llm` Cursor SDK | 샘플 창 3/3은 `detector=llm`. 라이브 `arp_spoof` 1회는 LLM 경보 0건. 자세한 표는 `eval/results/w15/llm_live.md` |
+| LLM `--llm` Gemini | `arp_spoof`에서 `detector=llm` 경보와 공격자 `block ok=true`. `arp_spoof_unblock`에서 공격 종료 뒤 `unblock ok=true`. 자세한 표는 `eval/results/w15/llm_live.md` |
 | 데모 영상 | 추가 계획 이후로 미룸 |
 
 ## 리허설 `--set all` (1회)

@@ -229,11 +229,17 @@ class TestCli(unittest.TestCase):
 
 class TestClient(unittest.TestCase):
     def _env(self, **kw):
-        base = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE")}
+        drop = ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE",
+                "CURSOR_API_KEY", "CURSOR_API_KEY_FILE",
+                "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY_FILE",
+                "LLM_PROVIDER")
+        base = {k: v for k, v in os.environ.items() if k not in drop}
         return mock.patch.dict(os.environ, {**base, **kw}, clear=True)
 
     def test_no_key_no_client(self):
-        with self._env(ANTHROPIC_API_KEY_FILE="/nonexistent/key"):
+        with self._env(ANTHROPIC_API_KEY_FILE="/nonexistent/key",
+                       CURSOR_API_KEY_FILE="/nonexistent/c",
+                       GEMINI_API_KEY_FILE="/nonexistent/g"):
             self.assertIsNone(analyst.read_api_key())
             self.assertIsNone(analyst.make_client())
 

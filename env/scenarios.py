@@ -176,6 +176,9 @@ _variant("arp_spoof", "arp_spoof_gratuitous", flags=("--gratuitous",),
 _variant("arp_spoof", "arp_spoof_broadcast", drop_args=("--victim-ip",),
          target=None, params={"mode": "no-victim"})
 _variant("arp_spoof", "arp_spoof_h2", set_args={"--victim-ip": "10.0.0.2"}, target="h2")
+# 공격 종료 뒤 LLM 해제 확인용. 기본 arp_spoof 쿨다운 5초는 그대로 둔다.
+_variant("arp_spoof", "arp_spoof_unblock", cooldown=25.0,
+         params={"cooldown_s": 25, "purpose": "llm_unblock_check"})
 _variant("arp_spoof", "arp_spoof_h3", set_args={"--victim-ip": "10.0.0.3"}, target="h3")
 _variant("arp_spoof_slow", "arp_spoof_slow_h2",
          set_args={"--victim-ip": "10.0.0.2"}, target="h2")

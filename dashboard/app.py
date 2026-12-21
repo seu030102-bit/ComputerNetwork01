@@ -69,7 +69,9 @@ def _llm_panel(run_dir: Path, alert_row_list: list[dict]) -> None:
 
     has_key = make_client() is not None
     if not has_key:
-        st.info("API 키(ANTHROPIC_API_KEY 또는 ~/.anthropic_key)가 없습니다. "
+        st.info("API 키(ANTHROPIC_API_KEY/~/.anthropic_key, "
+                "GEMINI_API_KEY/~/.gemini_key 또는 "
+                "CURSOR_API_KEY/~/.cursor_key)가 없습니다. "
                 "버튼을 누르면 규칙 기반 템플릿으로 설명을 생성합니다.")
 
     if st.button("설명 생성", key="llm_gen_btn"):

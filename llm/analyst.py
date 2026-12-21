@@ -10,7 +10,10 @@
 - **정상 인프라 경고.** 공격자로 지목된 MAC이 게이트웨이·DHCP 서버면, 응답이 무엇이든
   "오탐 가능, 차단 금지"로 권고를 덮어쓴다(AI가 정상 DHCP 서버를 가짜 서버로 오탐한 적이 있음).
 
-키: 환경 변수 `ANTHROPIC_API_KEY`, 없으면 키 파일(`ANTHROPIC_API_KEY_FILE`, 기본 `~/.anthropic_key`).
+키: Claude는 `ANTHROPIC_API_KEY` 또는 `~/.anthropic_key`.
+Gemini는 `GEMINI_API_KEY`/`GOOGLE_API_KEY` 또는 `~/.gemini_key`.
+Cursor는 `CURSOR_API_KEY` 또는 `~/.cursor_key`. `LLM_PROVIDER=gemini`이면 Gemini를 쓴다.
+키가 여러 개 있으면 기본은 Claude, 다음 Gemini, 그다음 Cursor다.
 키는 저장소에 두지 않고 출력하지 않는다.
 
 사용:
@@ -215,32 +218,90 @@ def parse_llm_json(text: str) -> dict | None:
             "confidence": d["confidence"], "evidence_points": [_clip(p, 120) for p in pts[:4]]}
 
 
-def read_api_key() -> str | None:
-    """환경 변수 → 키 파일 순. 값은 어디에도 출력하지 않는다."""
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+def _read_key(env_name: str, file_env: str, default_file: Path) -> str | None:
+    key = os.environ.get(env_name, "").strip()
     if key:
         return key
-    path = Path(os.environ.get("ANTHROPIC_API_KEY_FILE") or Path.home() / ".anthropic_key")
+    path = Path(os.environ.get(file_env) or default_file)
     try:
         return path.read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
 
 
+def read_api_key() -> str | None:
+    """Claude 키. 환경 변수 → 키 파일 순. 값은 어디에도 출력하지 않는다."""
+    return _read_key("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE",
+                     Path.home() / ".anthropic_key")
+
+
+def read_cursor_key() -> str | None:
+    """Cursor 키. 환경 변수 → 키 파일 순. 값은 어디에도 출력하지 않는다."""
+    return _read_key("CURSOR_API_KEY", "CURSOR_API_KEY_FILE",
+                     Path.home() / ".cursor_key")
+
+
+def read_gemini_key() -> str | None:
+    """Gemini 키. GEMINI_API_KEY → GOOGLE_API_KEY → 키 파일. 값은 출력하지 않는다."""
+    key = _read_key("GEMINI_API_KEY", "GEMINI_API_KEY_FILE",
+                    Path.home() / ".gemini_key")
+    if key:
+        return key
+    google = os.environ.get("GOOGLE_API_KEY", "").strip()
+    return google or None
+
+
+def active_provider() -> str | None:
+    """실제로 쓸 제공자. 키가 없으면 None."""
+    want = os.environ.get("LLM_PROVIDER", "auto").strip().lower() or "auto"
+    if want == "anthropic":
+        return "anthropic" if read_api_key() else None
+    if want == "gemini":
+        return "gemini" if read_gemini_key() else None
+    if want == "cursor":
+        return "cursor" if read_cursor_key() else None
+    if read_api_key():
+        return "anthropic"
+    if read_gemini_key():
+        return "gemini"
+    if read_cursor_key():
+        return "cursor"
+    return None
+
+
+def default_model() -> str:
+    if os.environ.get("LLM_MODEL", "").strip():
+        return os.environ["LLM_MODEL"].strip()
+    provider = active_provider()
+    if provider == "cursor":
+        return "composer-2.5"
+    if provider == "gemini":
+        return "gemini-3.5-flash-lite"
+    return DEFAULT_MODEL
+
+
 def make_client():
-    """LlmClient(llm/client.py). 키나 anthropic 패키지가 없으면 None."""
-    key = read_api_key()
-    if not key:
-        return None
-    try:
-        import anthropic  # noqa: PLC0415 F401
-    except ImportError:
+    """LlmClient(llm/client.py). 키나 SDK가 없으면 None."""
+    provider = active_provider()
+    if provider is None:
         return None
     try:
         from llm.client import LlmClient  # noqa: PLC0415
     except ImportError:
         return None
-    return LlmClient(key)
+    if provider == "anthropic":
+        try:
+            import anthropic  # noqa: PLC0415 F401
+        except ImportError:
+            return None
+        return LlmClient(read_api_key(), provider="anthropic")
+    if provider == "gemini":
+        return LlmClient(read_gemini_key(), provider="gemini")
+    try:
+        import cursor_sdk  # noqa: PLC0415 F401
+    except ImportError:
+        return None
+    return LlmClient(read_cursor_key(), provider="cursor")
 
 
 # 는 한글도 단어 문자로 봐서 "…:99가"처럼 한글이 붙으면 매치가 안 된다 -> ASCII 기준 lookaround
@@ -264,7 +325,7 @@ def analyze(alert: dict, client=None, model: str | None = None, block: dict | No
         return base
     try:
         resp = client.messages.create(
-            model=model or os.environ.get("LLM_MODEL", DEFAULT_MODEL), max_tokens=500,
+            model=model or default_model(), max_tokens=500,
             system=_SYSTEM, messages=[{"role": "user", "content": build_prompt(alert, context)}])
         text = "".join(getattr(b, "text", "") for b in resp.content)
         got = parse_llm_json(text)
@@ -326,8 +387,10 @@ def main() -> int:
     a = p.parse_args()
     client = None if a.no_llm else make_client()
     if not a.no_llm and client is None:
-        print("[llm] API 키(ANTHROPIC_API_KEY 또는 ~/.anthropic_key)나 anthropic 패키지가 없어 "
-              "템플릿으로 만듭니다", file=sys.stderr)
+        print("[llm] API 키(ANTHROPIC_API_KEY/~/.anthropic_key, "
+              "GEMINI_API_KEY/~/.gemini_key 또는 "
+              "CURSOR_API_KEY/~/.cursor_key)나 SDK가 없어 템플릿으로 만듭니다",
+              file=sys.stderr)
     if not a.run_dirs and not a.alerts:
         p.error("실험 폴더나 --alerts 파일을 주세요")
     items = []
@@ -355,7 +418,7 @@ def main() -> int:
         print(f"[llm] 호출이 전부 실패했습니다 (마지막 오류: {LAST_ERROR or '응답 검증 실패'}). "
               "키·네트워크·모델 이름(LLM_MODEL)을 확인하세요. 결과 파일은 쓰지 않았습니다.", file=sys.stderr)
         return 3
-    model = os.environ.get("LLM_MODEL", DEFAULT_MODEL)
+    model = default_model()
     text = render(items, "경보 분석", model)
     if a.out:
         Path(a.out).write_text(text, encoding="utf-8")

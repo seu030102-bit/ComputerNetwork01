@@ -11,16 +11,27 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 
 _DEFAULT_MODEL = "claude-haiku-5-5"
+_DEFAULT_CURSOR_MODEL = "composer-2.5"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _DEFAULT_TIMEOUT = 10.0        # analyst.TIMEOUT_SEC와 동일
+_DEFAULT_CURSOR_TIMEOUT = 60.0
+_DEFAULT_GEMINI_TIMEOUT = 15.0
 _DEFAULT_MAX_RETRIES = 2
+_DEFAULT_CURSOR_MAX_RETRIES = 0
+_DEFAULT_GEMINI_MAX_RETRIES = 1
 _DEFAULT_MAX_CALLS = 50
+_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_GEMINI_MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _RETRY_SLEEP = (1.0, 2.0)      # 1차 재시도 1 s, 2차 2 s
 _DEFAULT_LOG_DIR = ROOT / "data" / "llm_logs"
 _LOG_FILE = "calls.jsonl"
@@ -46,6 +57,13 @@ class _LlmError(Exception):
     def __init__(self, error_type: str):
         super().__init__(error_type)
         self.error_type = error_type
+
+
+class _GeminiHttpError(Exception):
+    """Gemini REST 오류. status_code로 재시도 여부를 가른다. 본문·키는 담지 않는다."""
+    def __init__(self, status_code: int):
+        super().__init__(f"gemini_http_{status_code}")
+        self.status_code = status_code
 
 
 class _MessagesShim:
@@ -77,21 +95,71 @@ class _MessagesShim:
         )
 
 
+def _gemini_text(payload: dict) -> str:
+    """generateContent 응답에서 텍스트만 꺼낸다."""
+    cands = payload.get("candidates") or []
+    if not cands or not isinstance(cands[0], dict):
+        return ""
+    parts = ((cands[0].get("content") or {}).get("parts") or [])
+    return "".join(
+        str(p.get("text") or "") for p in parts if isinstance(p, dict)
+    ).strip()
+
+
+def _cursor_prompt(message: str, *, api_key: str, model: str, timeout: float,
+                   Agent, AgentOptions, LocalAgentOptions):
+    """빈 임시 폴더에서 도구 없이 한 번만 호출한다. 제한 시간을 넘기면 TimeoutError."""
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+
+    def _run():
+        with tempfile.TemporaryDirectory(prefix="llm-cursor-") as cwd:
+            return Agent.prompt(
+                message,
+                AgentOptions(
+                    api_key=api_key,
+                    model=model,
+                    tools=[],
+                    local=LocalAgentOptions(cwd=cwd),
+                ),
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(_run)
+        try:
+            return fut.result(timeout=timeout)
+        except FuturesTimeout as exc:
+            raise TimeoutError("cursor_timeout") from exc
+
+
 class LlmClient:
     """재시도·호출 상한·로그를 갖춘 LLM 클라이언트.
 
     환경 변수:
-      LLM_TIMEOUT_SEC   타임아웃 (기본 10.0)
-      LLM_MAX_RETRIES   최대 재시도 횟수 (기본 2)
+      LLM_TIMEOUT_SEC   타임아웃 (Anthropic 기본 10.0, Gemini 기본 15.0, Cursor 기본 60.0)
+      LLM_MAX_RETRIES   최대 재시도 횟수 (Anthropic 기본 2, Gemini 기본 1, Cursor 기본 0)
       LLM_MAX_CALLS     총 호출 상한 (기본 50); 초과 시 error_type="cap"
-      LLM_MODEL         모델 이름 (기본 claude-haiku-5-5)
+      LLM_MODEL         모델 이름 (Anthropic 기본 claude-haiku-5-5,
+                        Gemini 기본 gemini-3.5-flash-lite, Cursor 기본 composer-2.5)
+      LLM_PROVIDER      auto | anthropic | gemini | cursor
     """
 
-    def __init__(self, key: str, *, _log_dir: Path | None = None):
+    def __init__(self, key: str, *, provider: str = "anthropic",
+                 _log_dir: Path | None = None):
         self._key = key
-        self._model = os.environ.get("LLM_MODEL", _DEFAULT_MODEL)
-        self._timeout = float(os.environ.get("LLM_TIMEOUT_SEC", _DEFAULT_TIMEOUT))
-        self._max_retries = int(os.environ.get("LLM_MAX_RETRIES", _DEFAULT_MAX_RETRIES))
+        self._provider = provider
+        if provider == "cursor":
+            default_model, default_timeout, default_retries = (
+                _DEFAULT_CURSOR_MODEL, _DEFAULT_CURSOR_TIMEOUT, _DEFAULT_CURSOR_MAX_RETRIES)
+        elif provider == "gemini":
+            default_model, default_timeout, default_retries = (
+                _DEFAULT_GEMINI_MODEL, _DEFAULT_GEMINI_TIMEOUT, _DEFAULT_GEMINI_MAX_RETRIES)
+        else:
+            default_model, default_timeout, default_retries = (
+                _DEFAULT_MODEL, _DEFAULT_TIMEOUT, _DEFAULT_MAX_RETRIES)
+        self._model = os.environ.get("LLM_MODEL", default_model)
+        self._timeout = float(os.environ.get("LLM_TIMEOUT_SEC", default_timeout))
+        self._max_retries = int(os.environ.get("LLM_MAX_RETRIES", default_retries))
         self._max_calls = int(os.environ.get("LLM_MAX_CALLS", _DEFAULT_MAX_CALLS))
         self._log_dir = _log_dir or _DEFAULT_LOG_DIR
         self.messages = _MessagesShim(self)
@@ -140,6 +208,13 @@ class LlmClient:
             return {"text": "", "input_tokens": 0, "output_tokens": 0,
                     "latency_ms": 0.0, "model": use_model,
                     "ok": False, "error_type": "cap"}
+
+        if self._provider == "cursor":
+            return self._call_cursor(prompt, max_tokens=max_tokens, purpose=purpose,
+                                     model=use_model, system=system)
+        if self._provider == "gemini":
+            return self._call_gemini(prompt, max_tokens=max_tokens, purpose=purpose,
+                                     model=use_model, system=system)
 
         try:
             import anthropic  # noqa: PLC0415  지연 임포트 (패키지 선택)
@@ -194,6 +269,150 @@ class LlmClient:
                         latency_ms=round(latency_ms, 1), retries=retries)
         return {"text": "", "input_tokens": 0, "output_tokens": 0,
                 "latency_ms": round(latency_ms, 1), "model": use_model,
+                "ok": False, "error_type": err_type}
+
+    def _call_cursor(self, prompt: str, *, max_tokens: int, purpose: str,
+                     model: str, system: str | None) -> dict:
+        """공식 Cursor SDK 로컬 에이전트. 도구 없이 텍스트만 받는다."""
+        try:
+            from cursor_sdk import Agent, AgentOptions, LocalAgentOptions  # noqa: PLC0415
+        except ImportError:
+            self._write_log(ts=time.time(), purpose=purpose, model=model,
+                            ok=False, error_type="ImportError",
+                            input_tokens=0, output_tokens=0,
+                            latency_ms=0.0, retries=0)
+            return {"text": "", "input_tokens": 0, "output_tokens": 0,
+                    "latency_ms": 0.0, "model": model,
+                    "ok": False, "error_type": "ImportError"}
+
+        instruction = (
+            "You are a JSON/text responder for a lab detector. "
+            "Do not inspect files, run commands, or edit anything. "
+            "Reply with the answer only.\n"
+        )
+        if system:
+            instruction += system.strip() + "\n"
+        instruction += prompt
+        if max_tokens:
+            instruction += f"\nKeep the reply under {max_tokens} tokens."
+
+        last_exc: Exception | None = None
+        retries = 0
+        t0 = time.monotonic()
+        for attempt in range(self._max_retries + 1):
+            try:
+                result = _cursor_prompt(
+                    instruction, api_key=self._key, model=model,
+                    timeout=self._timeout, Agent=Agent,
+                    AgentOptions=AgentOptions,
+                    LocalAgentOptions=LocalAgentOptions)
+                latency_ms = (time.monotonic() - t0) * 1000
+                status = getattr(result, "status", "")
+                text = (getattr(result, "result", None) or "").strip()
+                if status and status != "finished":
+                    raise RuntimeError(f"cursor_status_{status}")
+                if not text:
+                    raise RuntimeError("cursor_empty")
+                usage = getattr(result, "usage", None)
+                in_tok = getattr(usage, "input_tokens", 0) or 0
+                out_tok = getattr(usage, "output_tokens", 0) or 0
+                self._write_log(ts=time.time(), purpose=purpose, model=model,
+                                ok=True, error_type="",
+                                input_tokens=in_tok, output_tokens=out_tok,
+                                latency_ms=round(latency_ms, 1), retries=retries)
+                return {"text": text, "input_tokens": in_tok, "output_tokens": out_tok,
+                        "latency_ms": round(latency_ms, 1), "model": model,
+                        "ok": True, "error_type": ""}
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if not _retry_on(exc) or attempt >= self._max_retries:
+                    break
+                retries += 1
+                time.sleep(_RETRY_SLEEP[min(attempt, len(_RETRY_SLEEP) - 1)])
+
+        latency_ms = (time.monotonic() - t0) * 1000
+        err_type = type(last_exc).__name__ if last_exc else "unknown"
+        self._write_log(ts=time.time(), purpose=purpose, model=model,
+                        ok=False, error_type=err_type,
+                        input_tokens=0, output_tokens=0,
+                        latency_ms=round(latency_ms, 1), retries=retries)
+        return {"text": "", "input_tokens": 0, "output_tokens": 0,
+                "latency_ms": round(latency_ms, 1), "model": model,
+                "ok": False, "error_type": err_type}
+
+    def _call_gemini(self, prompt: str, *, max_tokens: int, purpose: str,
+                     model: str, system: str | None) -> dict:
+        """Google AI Studio Gemini generateContent REST. 키는 헤더로만 보낸다."""
+        if not _GEMINI_MODEL_RE.match(model or ""):
+            self._write_log(ts=time.time(), purpose=purpose, model=model,
+                            ok=False, error_type="BadRequestError",
+                            input_tokens=0, output_tokens=0,
+                            latency_ms=0.0, retries=0)
+            return {"text": "", "input_tokens": 0, "output_tokens": 0,
+                    "latency_ms": 0.0, "model": model,
+                    "ok": False, "error_type": "BadRequestError"}
+
+        body: dict = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "maxOutputTokens": max_tokens,
+                "responseMimeType": "application/json",
+            },
+        }
+        if system:
+            body["systemInstruction"] = {"parts": [{"text": system}]}
+        payload = json.dumps(body).encode("utf-8")
+        url = _GEMINI_URL.format(model=model)
+
+        last_exc: Exception | None = None
+        retries = 0
+        t0 = time.monotonic()
+        for attempt in range(self._max_retries + 1):
+            try:
+                req = urllib.request.Request(
+                    url, data=payload, method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": self._key,
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                latency_ms = (time.monotonic() - t0) * 1000
+                text = _gemini_text(raw)
+                if not text:
+                    raise RuntimeError("gemini_empty")
+                usage = raw.get("usageMetadata") or {}
+                in_tok = int(usage.get("promptTokenCount") or 0)
+                out_tok = int(usage.get("candidatesTokenCount") or 0)
+                self._write_log(ts=time.time(), purpose=purpose, model=model,
+                                ok=True, error_type="",
+                                input_tokens=in_tok, output_tokens=out_tok,
+                                latency_ms=round(latency_ms, 1), retries=retries)
+                return {"text": text, "input_tokens": in_tok, "output_tokens": out_tok,
+                        "latency_ms": round(latency_ms, 1), "model": model,
+                        "ok": True, "error_type": ""}
+            except urllib.error.HTTPError as exc:
+                last_exc = _GeminiHttpError(int(exc.code or 0))
+                try:
+                    exc.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+            if last_exc is None or not _retry_on(last_exc) or attempt >= self._max_retries:
+                break
+            retries += 1
+            time.sleep(_RETRY_SLEEP[min(attempt, len(_RETRY_SLEEP) - 1)])
+
+        latency_ms = (time.monotonic() - t0) * 1000
+        err_type = type(last_exc).__name__ if last_exc else "unknown"
+        self._write_log(ts=time.time(), purpose=purpose, model=model,
+                        ok=False, error_type=err_type,
+                        input_tokens=0, output_tokens=0,
+                        latency_ms=round(latency_ms, 1), retries=retries)
+        return {"text": "", "input_tokens": 0, "output_tokens": 0,
+                "latency_ms": round(latency_ms, 1), "model": model,
                 "ok": False, "error_type": err_type}
 
     def _write_log(self, *, ts: float, purpose: str, model: str,
