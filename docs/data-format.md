@@ -148,7 +148,7 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 |---|---|---|
 | `ts` | 실수 | 판정을 마친 시각 |
 | `alert_id` | 문자열 | 유일 (`rule-000123`, `ai-000045`) |
-| `detector` | `rule` / `ai` / `hybrid` | 탐지 방식 |
+| `detector` | `rule` / `ai` / `hybrid` / `llm` | 탐지 방식 |
 | `source` | 문자열 | 규칙 이름 또는 모델 이름 (`arp_conflict`, `rf-v2`) |
 | `attack` | 공격 종류 | 판정한 공격 |
 | `score` | 실수 0~1 | 확신 정도 (규칙은 `1.0`) |

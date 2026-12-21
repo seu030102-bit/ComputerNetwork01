@@ -36,7 +36,20 @@ python3 -m unittest tests.test_llm_analyst        # API·네트워크 없이 통
 - 가짜 키로 실제 SDK 호출까지 가 보면 인증 오류(`AuthenticationError`)가 나고 결과 파일은 쓰이지 않는다 → 호출 형식은 SDK가 받아들임.
 - **아직 안 한 것(키 필요)**: 모델 이름 유효성, 7건 실제 응답, 지어낸 사실 여부, JSON 안정성, 응답 시간. `bash llm/run.sh` 후 이 절을 갱신한다.
 
+## 실시간 탐지 모드 (`llm/detect.py`)
+
+분석가 모드와 별개다. 특징 창을 보고 공격 여부와 `block`/`unblock`/`hold`를 정한다.
+검사기(`llm/guard.py`)를 통과한 명령만 SDN inbox로 간다.
+
+```
+sudo PYTHONPATH=$PWD python3 capture/live.py --auto --llm --inbox data/sdn/inbox.jsonl
+sudo ./run_demo.sh arp_spoof --llm --controller=remote --no-model
+```
+
+- 호출 실패·형식 오류·검사 실패면 기존 규칙 탐지로 대체한다.
+- 실시간 실험은 호출이 많으므로 `LLM_MAX_CALLS`를 넉넉히 둔다. 기본 상한은 50이다.
+- 분석가(`analyst.py`)는 계속 설명·권고만 한다.
+
 ## 더 할 수 있는 것 (선택)
 - 실시간 연결: `capture/live.py`나 `model/live_infer.py`가 경보를 쓸 때 `analyze()`를 호출해 대시보드·디스코드
-  알림(`dashboard/notify.py`)에 붙인다. 차단 결정은 연결하지 않는다.
-- 자동 모드(사람 승인 없이 차단)는 하지 않는다. 필요하면 별도 논의.
+  알림(`dashboard/notify.py`)에 붙인다.

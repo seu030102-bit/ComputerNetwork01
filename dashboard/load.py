@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from common.records import read  # noqa: E402
 
-ALERT_FILES = ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl")
+ALERT_FILES = ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl", "alerts_llm.jsonl")
 ACTION_FILE = "actions.jsonl"
 LLM_ANALYSIS_FILE = "llm_analysis.jsonl"
 _LIVE_THRESHOLD = 60.0  # 최근 N초 내 파일 변경 시 "실험 진행 중"으로 판단

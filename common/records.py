@@ -68,7 +68,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         **{k: int for k in _COUNTS_SEG},
     },
     "alert": {
-        "alert_id": str, "detector": ("rule", "ai", "hybrid"), "source": str,
+        "alert_id": str, "detector": ("rule", "ai", "hybrid", "llm"), "source": str,
         "attack": _ATTACK, "score": NUM, "attacker": _ENDPOINT,
         "victim": _ENDPOINT_OPT, "feature_ts": NUM, "win": int,
         "summary": str, "evidence": dict,

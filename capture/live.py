@@ -158,6 +158,96 @@ class RuleBridge:
             self.inbox.close()
 
 
+class LlmBridge:
+    """특징을 큐에 넣고, 별도 스레드에서 LLM이 판정·차단·해제를 결정한다."""
+
+    def __init__(self, run_dir: Path, inbox: Path | None,
+                 blocked: BlockState | None = None, clipper: AlertClipper | None = None):
+        from llm.detect import LlmDetector
+        self.detector = LlmDetector()
+        self.out = open(run_dir / "alerts_llm.jsonl", "a", encoding="utf-8")
+        self.inbox = None
+        if inbox is not None:
+            inbox.parent.mkdir(parents=True, exist_ok=True)
+            self.inbox = open(inbox, "a", encoding="utf-8")
+        self.count = 0
+        self.blocked, self.clipper = blocked, clipper
+        self.suppressed = 0
+        self.emitted: set[tuple] = set()
+        self.sup_path = run_dir / "alerts_suppressed.jsonl"
+        self.sup_out = None
+        self._q: list[dict] = []
+        self._cv = threading.Condition()
+        self._stop = False
+        self._worker = threading.Thread(target=self._loop, daemon=True)
+        self._worker.start()
+
+    def feed(self, rec: dict) -> None:
+        with self._cv:
+            self._q.append(rec)
+            self._cv.notify()
+
+    def _loop(self) -> None:
+        while True:
+            with self._cv:
+                while not self._q and not self._stop:
+                    self._cv.wait(0.2)
+                if not self._q and self._stop:
+                    return
+                rec = self._q.pop(0)
+            try:
+                self._handle(rec)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[live] LLM 판정 오류: {exc!r}", flush=True)
+
+    def _handle(self, rec: dict) -> None:
+        got = self.detector.feed(rec)
+        if got.get("unblock") and self.inbox is not None:
+            write(self.inbox, got["unblock"])
+            print(f"[live] LLM 해제 요청 {got['unblock']}", flush=True)
+            return
+        alert = got.get("alert")
+        if not alert:
+            return
+        alert["ts"] = time.time()
+        atk = alert.get("attacker") or {}
+        key = (atk.get("mac") or atk.get("port"), alert["attack"])
+        to_sdn = True
+        if self.blocked is not None:
+            self.blocked.poll()
+            why = self.blocked.why_suppressed(alert, alert["ts"])
+            if why and key in self.emitted:
+                if self.sup_out is None:
+                    self.sup_out = open(self.sup_path, "a", encoding="utf-8")
+                write(self.sup_out, {**alert, "evidence": {**alert.get("evidence", {}),
+                                                           "suppressed_by": why}})
+                self.suppressed += 1
+                return
+            if why:
+                alert["evidence"] = {**alert.get("evidence", {}), "already_blocked": why}
+                to_sdn = why.startswith("pre_drop")
+        self.emitted.add(key)
+        write(self.out, alert)
+        if self.inbox is not None and to_sdn:
+            write(self.inbox, alert)
+        self.count += 1
+        if self.clipper is not None:
+            self.clipper.on_alert(alert)
+        tag = "규칙 대체" if got.get("fallback") else "LLM"
+        print(f"[live] 🚨 {tag} 경보 {alert['attack']}: {alert['summary']}", flush=True)
+
+    def close(self) -> None:
+        with self._cv:
+            self._stop = True
+            self._cv.notify()
+        self._worker.join(timeout=15)
+        self.out.close()
+        if self.sup_out is not None:
+            self.sup_out.close()
+        if self.inbox is not None:
+            self.inbox.close()
+
+
 class LiveCapture:
     def __init__(self, iface: str, run_dir: Path, lag: float, bridge: RuleBridge | None,
                  clipper: AlertClipper | None = None):
@@ -309,6 +399,7 @@ def main() -> int:
     p.add_argument("--iface", default="mon0")
     p.add_argument("--runs-dir", default=str(ROOT / "data" / "runs"))
     p.add_argument("--rules", action="store_true", help="P4 규칙으로 실시간 판정")
+    p.add_argument("--llm", action="store_true", help="LLM으로 실시간 판정·차단·해제")
     p.add_argument("--inbox", default=None, help="경보를 SDN inbox에도 추가")
     p.add_argument("--lag", type=float, default=0.3)
     p.add_argument("--actions", default=None,
@@ -318,10 +409,13 @@ def main() -> int:
     p.add_argument("--pre", type=float, default=5.0, help="--clip: 경보 근거 창 앞 몇 초")
     p.add_argument("--post", type=float, default=5.0, help="--clip: 경보 뒤 몇 초")
     a = p.parse_args()
-    if a.inbox and not a.rules:
-        p.error("--inbox 는 --rules 와 함께 쓰세요")
-    if (a.actions or a.clip) and not a.rules:
-        p.error("--actions / --clip 은 --rules 와 함께 쓰세요")
+    if a.rules and a.llm:
+        p.error("--rules 와 --llm 은 같이 쓸 수 없습니다")
+    detect_on = a.rules or a.llm
+    if a.inbox and not detect_on:
+        p.error("--inbox 는 --rules 또는 --llm 과 함께 쓰세요")
+    if (a.actions or a.clip) and not detect_on:
+        p.error("--actions / --clip 은 --rules 또는 --llm 과 함께 쓰세요")
     actions = a.actions or (str(Path(a.inbox).parent / "actions.jsonl") if a.inbox else None)
     if a.no_suppress:
         actions = None
@@ -345,8 +439,14 @@ def main() -> int:
 
     blocked = BlockState(Path(actions), since=started) if actions else None
     clipper = AlertClipper(run_dir, pre=a.pre, post=a.post) if a.clip else None
-    bridge = (RuleBridge(run_dir, Path(a.inbox) if a.inbox else None, blocked, clipper)
-              if a.rules else None)
+    inbox = Path(a.inbox) if a.inbox else None
+    if a.llm:
+        bridge = LlmBridge(run_dir, inbox, blocked, clipper)
+        print("[live] LLM 탐지 모드 (실패 시 규칙 대체)", flush=True)
+    elif a.rules:
+        bridge = RuleBridge(run_dir, inbox, blocked, clipper)
+    else:
+        bridge = None
     if blocked is not None:
         print(f"[live] 차단된 대상 경보 억제: {actions}", flush=True)
     cap = LiveCapture(a.iface, run_dir, a.lag, bridge, clipper)
@@ -356,7 +456,8 @@ def main() -> int:
         if bridge is not None:
             bridge.close()
         _give_back_to_user([run_dir / f"features_{w}s.jsonl" for w in WINDOWS]
-                           + [run_dir / "alerts_rule.jsonl", run_dir / "alerts_suppressed.jsonl"]
+                           + [run_dir / "alerts_rule.jsonl", run_dir / "alerts_llm.jsonl",
+                              run_dir / "alerts_suppressed.jsonl"]
                            + ([run_dir / "alert_pcaps"] + list((run_dir / "alert_pcaps").glob("*"))
                               if clipper else [])
                            + ([Path(a.inbox)] if a.inbox else []))

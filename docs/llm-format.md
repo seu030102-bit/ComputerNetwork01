@@ -86,9 +86,28 @@
 
 ---
 
-## 3. P4 차단 정책 JSON (미작성 — P4 담당)
+## 3. P4 차단 정책 JSON
 
-> **P4(송정훈)와 합의 후 채울 것.** 현재 차단 결정은 SDN과 연결되어 있지 않다.
+LLM 탐지 모드(`llm/detect.py`)의 출력이다. 검사기(`llm/guard.py`)를 통과한 명령만 SDN inbox로 간다.
+
+| 필드 | 값 | 설명 |
+|---|---|---|
+| `decision` | `attack` / `normal` | 이 창의 판정 |
+| `attack` | 공격 이름 또는 `null` | `decision=attack`일 때만 |
+| `confidence` | 0~1 | 확신도 |
+| `action` | `block` / `unblock` / `hold` | 스위치에 요청할 동작 |
+| `target.mac` | MAC 또는 `null` | 차단·해제 대상 |
+| `target.port` | 포트 또는 `null` | MAC이 없을 때 포트 차단 |
+| `reason` | 문자열 | 짧은 사유 |
+
+검사 규칙:
+- 입력·실험망에 없는 MAC/IP는 버린다
+- 게이트웨이·DHCP 서버는 차단하지 않는다
+- 특징 창의 호스트·포트와 다른 대상은 버린다
+- `normal`인데 `block`이면 버린다
+- 호출 실패·형식 오류·검사 실패 시 기존 규칙 탐지로 대체한다
+
+SDN은 지금처럼 inbox의 `alert`면 `block`, `cmd=unblock`이면 해제한다. LLM이 OpenFlow를 직접 쓰지 않는다.
 
 ---
 
@@ -96,7 +115,8 @@
 
 - **실험망 전용**: 이 형식으로 보내는 데이터는 Mininet 실험 경보에만 사용한다.
 - **외부망 공격 생성 금지**: 모델은 실제 공격 패킷·코드·방법을 생성해서는 안 된다.
-- **권고만 (차단 결정 없음)**: `mode: "approval"` 고정. 차단 여부는 사람이 판단한다.
+- **분석가 모드**: `llm/analyst.py`는 `mode: "approval"`로 설명·권고한다.
+- **탐지 모드**: `llm/detect.py`는 검사기를 통과한 `block`/`unblock`만 SDN inbox에 넣는다.
 - **입력에 없는 MAC·IP 거부**: `invented_ids()` 검사에서 걸리면 템플릿으로 대체한다.
 - **정상 인프라 보호**: 게이트웨이·DHCP 서버가 지목되면 무조건 "차단 금지" 권고로 덮어쓴다.
 

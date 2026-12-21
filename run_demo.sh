@@ -19,6 +19,8 @@
 #   --no-model             AI 추론(model/infer.py) 생략
 #   --ai                   실험 중 실시간 AI 판정(model/live_infer.py)도 함께 돌림 (--live 자동 포함).
 #                          규칙이 놓치는 공격을 AI가 잡는 장면용. 모델은 bash model/build_demo_model.sh 로 만듦
+#   --llm                  실험 중 LLM이 특징을 보고 탐지·차단·해제를 결정 (--live 자동 포함).
+#                          호출 실패 시 규칙 탐지로 대체. --ai 와는 같이 쓰지 않음
 #                          (AI_MODEL, AI_THRESHOLDS 환경변수로 바꿀 수 있음)
 #   --quiet                진행 메시지 생략, 마지막 요약만 출력
 #
@@ -37,6 +39,7 @@ RUN_MODEL=1
 QUIET=0
 LIVE=0
 AI=0
+LLM=0
 AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
 AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
 
@@ -48,12 +51,17 @@ for a in "$@"; do
     --quiet) QUIET=1 ;;
     --live) LIVE=1 ;;
     --ai) AI=1; LIVE=1 ;;
+    --llm) LLM=1; LIVE=1 ;;
     --*) echo "모르는 옵션: $a" >&2; exit 2 ;;
     *) SCENARIO="$a" ;;
   esac
 done
 
 log() { [ "$QUIET" -eq 1 ] || echo "$@"; }
+
+if [ "$AI" -eq 1 ] && [ "$LLM" -eq 1 ]; then
+  echo "--ai 와 --llm 은 같이 쓸 수 없습니다." >&2; exit 2
+fi
 
 if [ "$AI" -eq 1 ]; then
   if [ "$RUN_MODEL" -eq 0 ]; then
@@ -121,7 +129,11 @@ fi
 if [ "$LIVE" -eq 1 ]; then
   # 이전 실험의 mon0이 남아 있으면 live.py가 거기에 붙으므로 먼저 지움
   ovs-vsctl --if-exists del-port s1 mon0 2>/dev/null || true
-  LIVE_ARGS=(--auto --rules)
+  if [ "$LLM" -eq 1 ]; then
+    LIVE_ARGS=(--auto --llm)
+  else
+    LIVE_ARGS=(--auto --rules)
+  fi
   # --actions: 이미 차단된 대상의 반복 경보를 live.py가 억제하도록 컨트롤러 기록 위치를 알려 줌
   [ "$CONTROLLER" = "remote" ] && LIVE_ARGS+=(--inbox /tmp/run_demo_sdn_inbox.jsonl \
     --actions /tmp/run_demo_sdn_actions.jsonl)
@@ -163,7 +175,9 @@ log "[demo] 실험 폴더: $RUN_DIR"
 
 if [ "$LIVE" -eq 1 ]; then
   # live.py는 mon0이 사라지면 남은 창을 내보내고 스스로 끝남
-  for _ in $(seq 1 150); do
+  LIVE_WAIT=150
+  [ "$LLM" -eq 1 ] && LIVE_WAIT=400
+  for _ in $(seq 1 "$LIVE_WAIT"); do
     kill -0 "$LIVE_PID" 2>/dev/null || break
     sleep 0.1
   done
@@ -172,11 +186,17 @@ if [ "$LIVE" -eq 1 ]; then
   LIVE_RC=$?
   LIVE_PID=""
   [ "$QUIET" -eq 1 ] || cat "$LIVE_LOG"
-  if [ "$LIVE_RC" -ne 0 ] || [ ! -f "$RUN_DIR/alerts_rule.jsonl" ]; then
+  LIVE_ALERTS="$RUN_DIR/alerts_rule.jsonl"
+  [ "$LLM" -eq 1 ] && LIVE_ALERTS="$RUN_DIR/alerts_llm.jsonl"
+  if [ "$LIVE_RC" -ne 0 ] || [ ! -f "$LIVE_ALERTS" ]; then
     echo "[demo] 실시간 캡처 실패 (exit $LIVE_RC). 로그: $LIVE_LOG" >&2
     exit 1
   fi
-  log "[demo] 2/7, 3/7 특징 추출·규칙 탐지는 실험 중에 끝남 (live)"
+  if [ "$LLM" -eq 1 ]; then
+    log "[demo] 2/7, 3/7 특징 추출·LLM 탐지는 실험 중에 끝남 (live)"
+  else
+    log "[demo] 2/7, 3/7 특징 추출·규칙 탐지는 실험 중에 끝남 (live)"
+  fi
   if [ "$AI" -eq 1 ]; then
     for _ in $(seq 1 150); do
       kill -0 "$AI_PID" 2>/dev/null || break
@@ -243,7 +263,7 @@ CHECK_RC=$?
 
 echo
 echo "[demo] 완료: $RUN_DIR"
-for f in alerts_rule.jsonl alerts_ai.jsonl actions.jsonl; do
+for f in alerts_rule.jsonl alerts_ai.jsonl alerts_llm.jsonl actions.jsonl; do
   if [ -f "$RUN_DIR/$f" ]; then
     N=$(wc -l < "$RUN_DIR/$f")
     echo "[demo]   $f: ${N}줄"
