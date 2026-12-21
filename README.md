@@ -16,6 +16,22 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(OS-Ken)가 공격자 포트를 자동으로 차단**합니다.
 5. 규칙, AI, 혼합 방식의 탐지율, 오탐률, 탐지 시간을 비교합니다.
 
+## 구현 현황 (2026-12-20 기준)
+
+위 계획과 실제 구현이 다른 부분을 먼저 적습니다. 자세한 수치는 [최종 보고서](docs/final_report.md), 시연 순서는 [데모 대본](docs/demo.md)에 있습니다.
+
+| 항목 | 상태 |
+|---|---|
+| 공격 재현 | ARP 스푸핑, MAC 플러딩, 가짜 DHCP 서버, DHCP 고갈, 포트 스캔, SYN flood와 느린·섞인 회피 변형을 Mininet에서 구현해 13주차까지 146회 실험 |
+| DNS 스푸핑, HTTP 공격 | **구현하지 않음** (공격 스크립트 없음). 향후 과제 |
+| AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀 (`model/README.md`) |
+| 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 5.7절 |
+| 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |
+| 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 트래픽 그래프, 차단 해제 버튼, pcap 내려받기는 없음 |
+
+시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은
+`sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`입니다 (먼저 `bash model/build_demo_model.sh`).
+
 ## 탐지 대상 공격
 
 | 공격 | 계층 | 관련 실습 |

@@ -140,7 +140,7 @@ message**. Alerts where `evidence.already_blocked = True` are suppressed.
 
 <!-- source: dashboard/app.py, dashboard/notify.py, PR #15 -->
 
-### 3.7 LLM Analyst (P1 analyst PR #20, P5 client/panel/cost PR #25)
+### 3.7 LLM Analyst (P1 analyst PR #20, P5 client/panel/cost PR #25, P2 context PR #28)
 
 `llm/analyst.py` sends one alert at a time to the Claude API (model controlled by
 `LLM_MODEL`, default `claude-haiku-5-5`) and returns a Korean explanation,
@@ -161,6 +161,13 @@ errors are not retried; Ctrl+C is not caught. Call metadata is written to
 Infrastructure hosts (gateway, DHCP server) are shielded: if the identified attacker
 MAC matches an infra host, the recommendation is overwritten with "do not block,
 verify false positive".
+
+Optionally (`llm/analyst.py --context`), `capture/llm_context.py` (P2, PR #28) adds a
+context slice to the input: the feature series around the evidence window, a baseline
+(median of earlier windows), LAN-wide totals, nearby alerts and any existing block. The
+input is capped at 1,500 characters (about 500 tokens) and only the attacker's MAC/IP are
+sent as they are; other hosts are replaced by roles (`gateway`, `client-N`, `other-N`).
+The format is in `docs/llm-format.md` § 5.
 
 The dashboard LLM panel (`dashboard/app.py`) loads a cached result from
 `llm_analysis.jsonl` on render; the API is called only when the user clicks
@@ -347,7 +354,11 @@ detection is fast, but the block follows only after `sdn/portwatch.py` has seen 
 10 forged MACs on the port (`MIN_UNKNOWN_MACS`), so a slow attack is blocked later than it
 is detected.
 
-<!-- [TODO: add detection and block times, and confirm the block, from `sudo python3 env/rehearsal.py --set ai --repeat 3` in the team environment] -->
+In a sandbox emulation (Open vSwitch userspace datapath, not the team VM), four runs of this scene
+gave no rule alert and an AI alert 1.54-1.58 s after the attack start; the port block followed
+after 11.6-21.7 s (`eval/results/w15/ai_scene_sandbox.md`).
+
+<!-- [TODO: repeat on the team VM with `sudo python3 env/rehearsal.py --set ai --repeat 3` and replace the sandbox numbers] -->
 
 ### Pre-emptive Blocking
 
@@ -409,8 +420,8 @@ mixed-traffic fingerprinting—remain as future work.
 
 | Member | Role | Key Work |
 |---|---|---|
-| P1 (Hyunseong Cho) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo; live response-time measurement (w14, 5 runs × 6 attacks), fake-MAC port blocking (`sdn/portwatch.py`), LLM analyst (PR #20) |
-| P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips |
+| P1 (Hyunsung Jo) | Project lead | Mininet topology, rehearsal scripts, 13-week data collection (146 runs), demo; live response-time measurement (w14, 5 runs × 6 attacks), fake-MAC port blocking (`sdn/portwatch.py`), LLM analyst (PR #20); AI demo scene (`run_demo.sh --ai`, `rehearsal.py --set ai`) |
+| P2 (Wook Kim) | Capture | fastparse.py (×14 speedup), feature extraction, label verification, pcap clips, LLM context slice (`capture/llm_context.py`, PR #28) |
 | P3 (Daehwan Choi) | Model | Random Forest training, live inference (8.9 ms), SHAP explanation, evasion comparison |
 | P4 (Jeonghun Song) | SDN | rule detector (R1–R7, PR #4), OS-Ken controller, pre_drop, block/unblock, binding table |
 | P5 (Sangeon Park) | Eval & Dashboard | eval/ suite, hybrid detector, Streamlit dashboard, Discord notify, showcase HTML; w15 response-time summary from P1's w14 measurements; LLM client, dashboard LLM panel, Discord LLM summary, cost/latency tool (PR #25) |

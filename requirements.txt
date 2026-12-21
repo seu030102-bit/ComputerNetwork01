@@ -1,4 +1,6 @@
-# 파이브 가이즈 LAN 보안 플랫폼 — Python 패키지 (pip install -r requirements.txt)
+# 파이브 가이즈 LAN 보안 플랫폼 — Python 패키지 목록
+# 팀 표준 설치는 env/README.md 의 apt 패키지입니다. 이 파일은 필요한 패키지를 한눈에 보는 참고용이며,
+# pip 최신판은 학습 결과가 달라질 수 있습니다 (model/README.md 의 scikit-learn 1.9.1 비교 참고).
 # 확인: 2026-12-20, Ubuntu 24.04 / Python 3.12.3 에서 python3 -m unittest discover -s tests 통과.
 # scikit-learn 외에는 그때 시험한 버전을 주석으로 적었습니다. 팀 VM의 버전은 `pip freeze` 로 확인하세요.
 scikit-learn==1.7.2   # 학습·임계치 결과가 이 버전 기준 (model/README.md)
