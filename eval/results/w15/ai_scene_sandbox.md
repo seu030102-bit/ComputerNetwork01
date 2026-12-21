@@ -1,7 +1,8 @@
 # AI 장면 샌드박스 측정 (`dhcp_starve_slow --ai`)
 
-**팀 VM(WSL2)에서 잰 값이 아닙니다.** 아래는 Claude 샌드박스에서 `run_demo.sh --ai`를 돌려 본 기록이고,
-팀 VM의 `rehearsal.py --set ai --repeat 3` 결과가 나오면 보고서 6절의 수치와 함께 이 표를 교체하세요.
+**팀 VM(WSL2)에서 잰 값이 아닙니다.** 아래는 Claude 샌드박스에서 `run_demo.sh --ai`를 돌려 본 기록입니다.
+팀 WSL의 `rehearsal.py --set ai --repeat 3` 결과는 `eval/results/w15/rehearsal_ai.md`와
+`eval/results/w15/live_wsl.md`에 있습니다. 보고서 6절은 그 팀 VM 수치를 씁니다.
 
 - 환경: Ubuntu 24.04 VM, 외부 연결이 없는 별도 네트워크 네임스페이스, Open vSwitch 사용자 공간 데이터패스(`datapath=user`), scikit-learn 1.7.2
 - 코드: main + PR #29 (`run_demo.sh --ai`). 모델 `rf_w14_seen`(`model/build_demo_model.sh`), 공격별 임계치 0.95

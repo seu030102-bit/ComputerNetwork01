@@ -2,7 +2,8 @@
 
 보고서·발표가 같은 숫자를 쓰도록 출처를 한 곳에 모읍니다.
 각 표 아래에 출처 파일과 PR 번호를 명시합니다.
-아직 머지되지 않은 PR에서 가져온 숫자는 "(PR #n, 머지 전)"으로 표시합니다.
+관련 PR #13·#18·#19·#20·#21·#23·#25는 main에 머지되어 있습니다.
+2026-12-21 팀 WSL 라이브 실측은 `eval/results/w15/live_wsl.md`에 있습니다.
 
 ---
 
@@ -65,7 +66,7 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 
 회피 4종: dhcp_starve_slow·mac_flood_slow (AI 탐지) + mixed_attack·port_scan_slow (두 탐지기 모두 미탐).
 
-### C-2. P3 공정 비교 (평가 98개 공격 실험, 회피 포함 미학습 조건, 출처: PR #18 최신 커밋 12-10, 머지 전)
+### C-2. P3 공정 비교 (평가 98개 공격 실험, 회피 포함 미학습 조건, 출처: PR #18, 머지됨)
 
 | 탐지기 | 전체 탐지 (98 공격) | AI 오탐 (전체) | 정상 구간 오탐 |
 |---|---|---|---|
@@ -75,7 +76,7 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 느린 DHCP 고갈/느린 MAC 플러딩: rule 0/10·0/10, AI 10/10·10/10.
 느린 포트 스캔/혼합 공격: 양쪽 모두 0/10.
 
-출처: PR #18 본문 "회피 공격을 학습에 안 쓴 AI vs 규칙" 표 (`[P3] 12-13주차`, 머지 전)
+출처: PR #18 본문 "회피 공격을 학습에 안 쓴 AI vs 규칙" 표 (`[P3] 12-13주차`, 머지됨)
 
 ---
 
@@ -98,21 +99,24 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 | syn_flood | 1.35 | 1.19 | 1.19 |
 | syn_flood_slow | 7.98 | 3.43 | 3.43 |
 
-### D-2. 차단 시간 (임시: docs/w13_collect.md 리허설, 1~2회)
+### D-2. 차단 시간 (w14 실시간 5회 + w15 리허설 1회)
 
-> 반복 측정 필요. 팀장(P1)에게 `rehearsal.py --set show --repeat 3` 요청.
-> w13_runs/에 actions.jsonl 없음 — 실시간 실험 필요.
+공식 반복 측정은 표 D-2가 아니라 `eval/results/w14/response_time.md`의 공격별 5회입니다.
+2026-12-21 팀 WSL `rehearsal.py --set all` 1회 값은 아래와 같습니다.
 
 | 장면 | 탐지(s) | 차단(s) | 탐지→차단(s) |
 |---|---|---|---|
-| arp_spoof | 0.95 | 1.04 | 0.09 |
-| dhcp_rogue | 1.25 | 1.31 | 0.06 |
-| syn_flood | 2.83 | 2.94 | 0.11 |
-| port_scan | 0.90 | 1.09 | 0.19 |
-| mac_flood | 1.78 | — | 차단 불가(가짜 MAC) |
-| dhcp_starve | 1.94 | — | 차단 불가(가짜 MAC) |
+| arp_spoof | 1.64 | 1.69 | 0.05 |
+| mac_flood | 2.92 | 2.94 | 0.02 |
+| dhcp_starve | 6.78 | 6.89 | 0.11 |
+| dhcp_rogue | 2.81 | 2.91 | 0.10 |
+| port_scan | 1.73 | 1.87 | 0.14 |
+| syn_flood | 5.15 | 5.32 | 0.17 |
+| port_scan_slow | — | — | 규칙 경보 없음 (대본대로) |
+| mac_flood_slow | — | — | 규칙 경보 없음 (대본대로) |
 
-출처: `docs/w13_collect.md` — "데모 리허설" 표
+출처: `eval/results/w15/rehearsal_all.md`. 통과 8/8.
+AI 장면 3회는 `eval/results/w15/rehearsal_ai.md` (통과 1/3).
 
 ---
 
@@ -138,7 +142,7 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 | 판정 1회 중앙값 | **8.9 ms** | 실시간 Mininet arp_spoof |
 | SHAP top-features 추가 시 | 추가 측정 필요 | pip install shap 필요 |
 
-출처: PR #18 본문 "실시간 Mininet arp_spoof: 판정 1회 중앙값 8.9ms" (머지 전)
+출처: PR #18 본문 "실시간 Mininet arp_spoof: 판정 1회 중앙값 8.9ms" (머지됨)
 
 ---
 
@@ -146,7 +150,7 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 
 | 한계 | 근거 |
 |---|---|
-| mac_flood·dhcp_starve 차단 불가 | 가짜 MAC → sw·port 조회 실패 → `sdn/policy.py` 차단 건너뜀. `docs/w13_collect.md` 리허설 판정 "실패" |
+| mac_flood·dhcp_starve 는 포트 단위 차단 | 가짜 MAC이라 경보에 MAC·포트가 없음. `sdn/portwatch.py`가 packet_in 입구 포트로 차단. 같은 포트의 다른 호스트도 함께 막힘. 느린 `dhcp_starve_slow` AI 장면은 팀 WSL에서 3회 중 1회만 차단 |
 | port_scan_slow·mixed_attack 미탐 | 규칙·AI 모두 0/10. port_scan_slow는 흔적이 라벨보다 ~30s 늦게 시작(`datasets/w13_verify.md`). mixed_attack은 배경 트래픽 속 느린 스캔으로 특징이 정상과 거의 구분되지 않음(`model/README.md`, PR #18) |
 | 단일 토폴로지·공격자 반복 | 모든 146개 실험이 동일 토폴로지(h1–h4, gw, dhcp, s1)·공격자 h4. 다른 망 일반화 불확실 |
 | 학습 데이터 소규모 | rf_w11: w11 21개 실험(6종+정상)만. 느린 변형(8종) 훈련셋에 없어 일반화에 의존 |
@@ -154,15 +158,16 @@ FP는 공격 구간 안에서의 attack 오분류 포함(정상 구간 FP는 모
 
 ---
 
-## 미머지 PR 의존 항목
+## 출처 PR
 
-| 표 | 의존 PR | 내용 |
+| 표 | 출처 PR | 내용 |
 |---|---|---|
-| C-2 (P3 공정 비교) | PR #18, 머지 전 | 규칙 58/98, AI 74/98, AI 오탐 37 |
-| E-2 (AI 판정 속도) | PR #18, 머지 전 | 8.9ms |
-| — | PR #13, 머지 전 | P4 사전 차단(DHCP 대응표 → pre_drop ARP 차단) |
-| — | PR #19, 머지 전 | 게이트웨이·DHCP 서버를 사후 차단에서 면제 (P1) |
-| — | PR #20, 머지 전 | LLM 경보 분석가(Claude API) |
-| — | PR #21 (P5 w14) | 표 B, C-1 |
-| — | PR #22 (P5 showcase) | — |
-| — | PR #23, 머지 전 | P3 혼합 판정 기준·임계치 조정 |
+| C-2 (P3 공정 비교) | PR #18, 머지됨 | 규칙 58/98, AI 74/98, AI 오탐 37 |
+| E-2 (AI 판정 속도) | PR #18, 머지됨 | 8.9ms |
+| — | PR #13, 머지됨 | P4 사전 차단(DHCP 대응표 → pre_drop ARP 차단) |
+| — | PR #19, 머지됨 | 게이트웨이·DHCP 서버를 사후 차단에서 면제 (P1) |
+| — | PR #20, 머지됨 | LLM 경보 분석가(Claude API) |
+| — | PR #21, 머지됨 | 표 B, C-1 |
+| — | PR #22, 머지됨 | P5 showcase |
+| — | PR #23, 머지됨 | P3 혼합 판정 기준·임계치 조정 |
+| 15주차 라이브 | `eval/results/w15/live_wsl.md` | 팀 WSL 리허설·사전 차단·DHCP ACK |

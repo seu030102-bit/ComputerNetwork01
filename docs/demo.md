@@ -17,7 +17,8 @@ bash model/build_demo_model.sh                # AI 장면용 모델 만들기 (�
 sudo python3 env/rehearsal.py --set ai --repeat 3   # AI 장면 3회 (장면당 약 1분 30초)
 ```
 
-- [ ] 리허설 결과표(`data/demo_logs/rehearsal-*.md`)가 전부 통과 (`--set ai` 표 포함)
+- [x] 2026-12-21 팀 WSL: `--set all` 8/8 통과 (`eval/results/w15/rehearsal_all.md`)
+- [ ] `--set ai --repeat 3` 전부 통과. 같은 날 팀 WSL은 1/3 (`eval/results/w15/rehearsal_ai.md`). 촬영 전에 다시 통과해야 함
 - [ ] 다른 Mininet 실험·수집이 돌고 있지 않음 (`run.py`는 시작할 때 Mininet을 정리함)
 - [ ] 노트북 전원 연결, 절전 해제, 알림 끄기
 - [ ] 화면에 디스코드 웹훅 URL, API 키, 개인 정보가 보이지 않음

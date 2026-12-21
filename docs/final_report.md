@@ -354,11 +354,15 @@ detection is fast, but the block follows only after `sdn/portwatch.py` has seen 
 10 forged MACs on the port (`MIN_UNKNOWN_MACS`), so a slow attack is blocked later than it
 is detected.
 
-In a sandbox emulation (Open vSwitch userspace datapath, not the team VM), four runs of this scene
-gave no rule alert and an AI alert 1.54-1.58 s after the attack start; the port block followed
-after 11.6-21.7 s (`eval/results/w15/ai_scene_sandbox.md`).
-
-<!-- [TODO: repeat on the team VM with `sudo python3 env/rehearsal.py --set ai --repeat 3` and replace the sandbox numbers] -->
+On the team WSL2 VM, `sudo python3 env/rehearsal.py --set ai --repeat 3` on 2026-12-21
+raised no rule alert in any of the three runs and raised AI alerts in all three.
+The port block succeeded in 1 of 3 runs (detect 2.71 s, block 23.00 s). The two failed
+runs detected the attack but the controller skipped the port block because
+`sdn/portwatch.py` did not see 10 forged MACs inside its 10 s lookback
+(`eval/results/w15/rehearsal_ai.md`, `eval/results/w15/live_wsl.md`).
+A sandbox emulation on a different datapath had blocked 4 of 4 runs
+(`eval/results/w15/ai_scene_sandbox.md`); the team VM numbers above replace those
+sandbox figures for the live AI scene.
 
 ### Pre-emptive Blocking
 
