@@ -113,6 +113,24 @@ class TestPortWatch(unittest.TestCase):
             w.seen_dhcp(100.0 + i * 0.04, 1, 2, fake(i))
         self.assertEqual(w.suspect_dhcp(101.0), 2)
 
+    def test_evasion_two_messages_per_mac_still_caught(self):
+        # 회피: 20개의 서로 다른 MAC이 각각 DISCOVER를 2개씩(n=2) 보낸다. "한 번만 보낸 MAC" 기준은
+        # 피하지만, 10초 안에 처음 DHCP를 보낸 새 MAC이 20개라 서로 다른 MAC 기준에 걸린다.
+        w = PortWatch(KNOWN)
+        for i in range(20):
+            w.seen_dhcp(100.0 + i * 0.05, 1, 4, fake(i))
+            w.seen_dhcp(100.2 + i * 0.05, 1, 4, fake(i))
+        self.assertEqual(w.suspect_dhcp(101.5), 4)
+
+    def test_evasion_does_not_flag_a_dozen_real_devices(self):
+        # 정상: 12대가 각각 2번씩 요청(재전송 포함)해도 20대 미만이라 막지 않는다
+        w = PortWatch(KNOWN)
+        for i in range(12):
+            w.seen_dhcp(100.0 + i * 0.1, 1, 2, fake(i))
+            w.seen_dhcp(104.0 + i * 0.1, 1, 2, fake(i))
+        for tnow in (105.0, 110.0, 115.0):
+            self.assertIsNone(w.suspect_dhcp(float(tnow)))
+
     def test_mac_flood_still_found_when_it_uses_no_dhcp(self):
         w = PortWatch(KNOWN)
         for i in range(12):

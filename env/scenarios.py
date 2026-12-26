@@ -190,6 +190,10 @@ _variant("arp_spoof_slow", "arp_spoof_slow_h2",
          set_args={"--victim-ip": "10.0.0.2"}, target="h2")
 
 # ── MAC 플러딩: 속도 ───────────────────────────────────────────
+# 회피: MAC마다 DISCOVER를 2개씩 보내 "한 번만 보낸 MAC" 기준을 피하는 DHCP 고갈
+_variant("dhcp_starve", "dhcp_starve_eva2", set_args={"--per-mac": 2}, evasive=True, attack_dur=40.0,
+         params={"evasion": "two-per-mac"})
+
 _variant("mac_flood", "mac_flood_slow", set_args={"--rate": 20},
          params={"rate_fps": 20, "evasion": "low-rate"}, evasive=True, attack_dur=60.0)
 _variant("mac_flood", "mac_flood_mid", set_args={"--rate": 100},

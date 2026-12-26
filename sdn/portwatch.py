@@ -8,6 +8,7 @@ meta의 MAC→포트 표에도 없다. 그래서 구간 경보의 attacker는 po
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict, deque
 
 # 구간 경보라서 MAC·포트가 비는 공격
@@ -23,6 +24,10 @@ DOMINANCE = 0.8       # 1등 포트가 위조 MAC의 이 비율 이상일 때만
 DHCP_ABANDON_SEC = 6.0     # 이만큼 지나도 두 번째 메시지가 없으면 버려진 MAC
 MIN_ABANDONED_MACS = 3     # 버려진 MAC이 이만큼 모인 포트를 막음
 MIN_ONESHOT_BURST = 20     # 기다리지 않고 바로 막는 기준: 한 번만 보인 MAC이 10초 안에 이만큼
+# MAC마다 메시지를 2개 이상 보내면 위의 "한 번만 보인 MAC" 기준을 피한다(회피). 그래서 메시지 수와
+# 무관하게 "한 포트에서 10초 안에 처음 DHCP를 보낸 서로 다른 새 MAC 수"도 본다. 정상 동시 접속은
+# 기껏 10여 대라 20을 넘지 않지만, 고갈 공격은 MAC당 몇 개를 보내든 새 MAC이 수십~수백 개가 된다.
+MIN_DISTINCT_NEW_MACS = 20
 DHCP_MEMORY_SEC = 60.0
 
 
@@ -67,18 +72,28 @@ class PortWatch:
         return port if n >= need and n / total >= self.dominance else None
 
     def suspect_dhcp(self, now: float, dpid: int = 1) -> int | None:
-        """한 번 쓰고 버린 MAC으로 DHCP를 요청하는 포트. 근거가 아직 부족하면 None."""
-        burst, abandoned = defaultdict(int), defaultdict(int)
+        """고갈 공격으로 보이는 포트. 근거가 아직 부족하면 None.
+
+        세 가지 중 하나라도 맞으면 그 포트: ① 한 번만 보낸 MAC이 10초 안에 20개 이상(빠른 고전 공격),
+        ② 6초가 지나도 두 번째 메시지가 없는 버려진 MAC 3개 이상(느린 공격), ③ 메시지 수와 무관하게
+        10초 안에 처음 DHCP를 보낸 새 MAC이 20개 이상(MAC마다 여러 번 보내는 회피 공격)."""
+        burst, abandoned, distinct = defaultdict(int), defaultdict(int), defaultdict(int)
         for (d, _mac), (first, port, n) in self._dhcp.items():
-            if d != dpid or n > 1 or first > now:
+            if d != dpid or first > now:
                 continue
             age = now - first
             if age <= self.lookback:
-                burst[port] += 1
-            if DHCP_ABANDON_SEC <= age <= DHCP_ABANDON_SEC + self.lookback:
+                distinct[port] += 1
+                if n == 1:
+                    burst[port] += 1
+            if n == 1 and DHCP_ABANDON_SEC <= age <= DHCP_ABANDON_SEC + self.lookback:
                 abandoned[port] += 1
-        port = self._top(burst, MIN_ONESHOT_BURST)
-        return port if port is not None else self._top(abandoned, MIN_ABANDONED_MACS)
+        found = self._top(burst, MIN_ONESHOT_BURST) or self._top(abandoned, MIN_ABANDONED_MACS)
+        if found is None and not os.environ.get("PORTWATCH_NO_DISTINCT"):
+            # 시험용 토글: PORTWATCH_NO_DISTINCT=1이면 "서로 다른 새 MAC 수" 기준을 끈다.
+            # 회피 공격(MAC마다 2개씩)이 예전 로직으로는 안 막히는 것을 보이는 데 쓴다.
+            found = self._top(distinct, MIN_DISTINCT_NEW_MACS)
+        return found
 
     def suspect(self, now: float, dpid: int = 1, skip_dhcp: bool = False) -> int | None:
         """최근 위조 MAC이 가장 많이 들어온 포트. 근거가 약하면 None.
