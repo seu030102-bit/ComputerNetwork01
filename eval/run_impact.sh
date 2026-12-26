@@ -10,7 +10,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 N="${1:-5}"; shift || true
 SCENES=("$@"); [ "${#SCENES[@]}" -eq 0 ] && SCENES=(arp_spoof dhcp_rogue dhcp_starve http_flood)
 RUNS=()
-for i in $(seq 1 "$N"); do
+FIRST="${ROUND:-1}"      # 나눠 돌릴 때 몇 회차부터인지 (켬/끔 순서가 이어지게)
+for i in $(seq "$FIRST" $((FIRST + N - 1))); do
   for s in "${SCENES[@]}"; do
     [ $((i % 2)) -eq 1 ] && ORDER="0 1" || ORDER="1 0"
     for e in $ORDER; do
