@@ -42,9 +42,9 @@ def system() -> None:
         if text:
             ax.text((p[0] + q[0]) / 2, (p[1] + q[1]) / 2 + dy, text, ha="center", fontsize=9.2, color=MUTED)
 
-    box(1, 17, 20, 21, "가상 LAN (Mininet)", "정상 PC h1–h3\n공격자 h4, h5\n게이트웨이, DHCP 서버\n스위치 s1")
+    box(1, 17, 20, 21, "가상 LAN (Mininet)", "정상 PC h1–h3\n공격자 h4, h5\n게이트웨이, DHCP 서버\n스위치 1대 또는 3대")
     box(28, 20, 17, 15, "캡처·특징", "미러 포트를 실시간\n캡처, 1초·5초 창")
-    box(52, 34, 20, 11, "규칙 탐지", "7개 규칙, 누적 창")
+    box(52, 34, 20, 11, "규칙 탐지", "9개 규칙, 누적 창")
     box(52, 21.5, 20, 11, "AI 탐지", "Random Forest\n공격별 임계치 0.95")
     box(52, 5, 20, 12.5, "LLM 판정 (보조)", "느리고 실패가 잦아\n기본 경로에서 제외", face="#ffffff", edge="#d9dde3")
     box(85, 20, 25, 19, "SDN 컨트롤러 (OS-Ken)", "위조 ARP 사전 차단\n공격 포트 찾기\nMAC·포트 차단, 해제",
