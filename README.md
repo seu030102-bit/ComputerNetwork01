@@ -32,7 +32,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | 최종 코드 재측정 (12/26) | 팀 PC에서 59개 장면 모두 통과: 기본·느린 공격 40/40, 후속 10/10, 정상 기기 동시 접속 9/9 (`eval/results/w15/live_repeat_20261226_stats.md`) |
 | 라이브 반복 | 기본·저속·대체 공격자(h5) 장면 각 5회 차단, 일반 정상 트래픽 약 59분(6회) 규칙 경보 0건 (`eval/results/w15/live_repeat_appendix.md`) |
 | 정상 기기 동시 접속 | 한 포트에 새 기기 10대까지 동시에 DHCP로 접속해도 막지 않음. 12월 24일 코드는 6대부터 막았음 (`eval/results/w15/dhcp_join.md`) |
-| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 7종을 1회씩 시험해 2종을 직접 탐지했다. 느리고 실패가 잦아 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_gemini_20261226.md`) |
+| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 9종을 시험해 유효한 25회 중 13회를 LLM이 먼저 맞게 탐지했다. 나머지는 규칙이 먼저 잡거나 LLM이 틀렸다. 느리고 호출 한도가 있어 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_live_20261227.md`) |
 
 시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은
 `sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`입니다 (먼저 `bash model/build_demo_model.sh`).
