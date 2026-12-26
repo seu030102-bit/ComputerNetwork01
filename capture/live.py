@@ -103,6 +103,7 @@ class RuleBridge:
         self.dedup = Deduper()
         self.slow_rule_state = SlowRuleState()
         self.legit_dhcp = {h.mac for h in by_role("dhcp_server")}
+        self.legit_dns = {h.mac for h in by_role("gateway")}
         self.out = open(run_dir / "alerts_rule.jsonl", "a", encoding="utf-8")
         self.inbox = None
         if inbox is not None:
@@ -117,7 +118,8 @@ class RuleBridge:
 
     def feed(self, rec: dict) -> None:
         if rec["type"] == "feat_host":
-            alert = self._host(rec, self.legit_dhcp, self.dedup, self.slow_rule_state)
+            alert = self._host(rec, self.legit_dhcp, self.dedup, self.slow_rule_state,
+                               self.legit_dns)
         else:
             alert = self._seg(rec, self.dedup)
         if not alert:

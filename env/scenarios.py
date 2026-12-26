@@ -243,6 +243,30 @@ _variant("mixed_syn_flood", "mixed_syn_flood_h2",
          set_args={"--target-ip": "10.0.0.2", "--seed": 11}, target="h2")
 
 
+# ── 웹 공격(제안서의 DNS·HTTP). AI 학습 데이터에는 없으므로 CORE·VARIANTS와 따로 둔다 ──
+def _web(name: str, attack: str, target: str, args: list[str], dur: float,
+         params: dict, evasive: bool = False) -> None:
+    SCENARIOS[name] = Scenario(name=name, attack=attack, attacker="h4", target=target,
+                               module=f"env.attacks.{attack}", args=args, attack_dur=dur,
+                               params=params, evasive=evasive)
+    WEB.append(name)
+
+
+WEB: list[str] = []
+_DNS = ["--victim-ip", "10.0.0.1", "--rate"]
+_HTTP = ["--target-ip", GATEWAY_IP, "--target-port", "8000", "--rate"]
+_web("dns_spoof", "dns_spoof", "h1", _DNS + ["10"], 30.0,
+     {"tool": "scapy", "rate_pps": 10, "spoofed_ip": GATEWAY_IP, "mode": "blind"})
+_web("dns_spoof_slow", "dns_spoof", "h1", _DNS + ["0.2"], 60.0,
+     {"tool": "scapy", "rate_pps": 0.2, "spoofed_ip": GATEWAY_IP, "mode": "blind",
+      "evasion": "low-rate"}, evasive=True)
+_web("http_flood", "http_flood", "gw", _HTTP + ["50"], 20.0,
+     {"tool": "socket", "rate_rps": 50, "target_port": 8000})
+_web("http_flood_slow", "http_flood", "gw", _HTTP + ["4"], 60.0,
+     {"tool": "socket", "rate_rps": 4, "target_port": 8000, "evasion": "low-rate"},
+     evasive=True)
+
+
 def get(name: str) -> Scenario:
     if name not in SCENARIOS:
         raise KeyError(f"없는 시나리오: {name}. 가능: {sorted(SCENARIOS)}")

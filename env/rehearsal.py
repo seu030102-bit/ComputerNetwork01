@@ -57,6 +57,12 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("arp_spoof_h5", "block", "두 번째 공격자 호스트 h5에서 ARP 스푸핑 탐지·차단"),
         ("dhcp_starve_h5", "block", "두 번째 공격자 호스트 h5에서 DHCP 고갈 탐지·차단"),
     ],
+    "web": [
+        ("dns_spoof", "block", "DNS 서버를 사칭한 위조 응답을 탐지하고 차단"),
+        ("dns_spoof_slow", "block", "5초에 한 번 보내는 위조 응답도 탐지하고 차단"),
+        ("http_flood", "block", "HTTP 요청 폭주를 SYN flood와 구분해 탐지하고 차단"),
+        ("http_flood_slow", "block", "초당 4개 저속 HTTP 플러드 탐지와 차단"),
+    ],
     "join": [
         ("dhcp_join_3", "quiet", "정상 기기 3대가 한 포트에서 동시에 DHCP 접속 → 막지 않아야 함"),
         ("dhcp_join_6", "quiet", "정상 기기 6대 동시 접속 → 막지 않아야 함"),

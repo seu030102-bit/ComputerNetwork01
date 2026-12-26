@@ -35,7 +35,7 @@ SYSTEM = (
     "decide normal and action unblock for that host or port. "
     "If currently_blocked is false, do not unblock. "
     "Schema: {\"decision\":\"attack|normal\",\"attack\":\"arp_spoof|mac_flood|dhcp_rogue|"
-    "dhcp_starve|port_scan|syn_flood|dns_spoof|null\",\"confidence\":0-1,"
+    "dhcp_starve|port_scan|syn_flood|dns_spoof|http_flood|null\",\"confidence\":0-1,"
     "\"action\":\"block|unblock|hold\",\"target\":{\"mac\":string|null,\"port\":int|null},"
     "\"reason\":\"short Korean\"}."
 )
@@ -46,6 +46,10 @@ def _n(feat: dict, key: str) -> int:
     return int(feat.get(key) or 0)
 
 
+def _dns_servers() -> set[str]:
+    return {h.mac.lower() for h in by_role("gateway")}
+
+
 def rule_peek(feat: dict, legit_dhcp: set[str] | None = None) -> dict | None:
     """이 창에서 규칙이 경보를 내는지 본다. 중복 억제 상태는 바꾸지 않는다."""
     dhcp = legit_dhcp if legit_dhcp is not None else {
@@ -53,7 +57,7 @@ def rule_peek(feat: dict, legit_dhcp: set[str] | None = None) -> dict | None:
     }
     dedup = Deduper()
     if feat.get("type") == "feat_host":
-        return _host_alert(feat, dhcp, dedup)
+        return _host_alert(feat, dhcp, dedup, legit_dns=_dns_servers())
     if feat.get("type") == "feat_seg":
         return _seg_alert(feat, dedup)
     return None
@@ -178,7 +182,7 @@ class LlmDetector:
 
     def _rule_alert(self, feat: dict) -> dict | None:
         if feat.get("type") == "feat_host":
-            return _host_alert(feat, self.legit_dhcp, self.dedup)
+            return _host_alert(feat, self.legit_dhcp, self.dedup, legit_dns=_dns_servers())
         if feat.get("type") == "feat_seg":
             return _seg_alert(feat, self.dedup)
         return None
