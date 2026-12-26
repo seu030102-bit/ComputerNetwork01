@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections import deque
 
 from common.records import make
-from env.hosts import by_role
+from env.hosts import HOSTS, by_role
 from llm.analyst import default_model, make_client
 from llm.guard import check, parse_decision
 from rules.detect import (
@@ -21,24 +22,50 @@ from rules.detect import (
 )
 
 SYSTEM = (
-    "You are a detector for an isolated Mininet lab. "
-    "Read one feature window and reply with JSON only. "
-    "Do not invent MAC or IP addresses that are not in the input or the lab host list. "
+    "You are a detector for an isolated Mininet lab LAN. "
+    "Input: one feature window ('now'), up to 5 earlier windows of the same host or segment "
+    "('history', oldest first, only nonzero counters), and 'normal_max', the largest values "
+    "seen in 10 minutes of normal traffic. Reply with JSON only. "
+    "What each attack looks like: "
+    "arp_spoof: a host answers ARP nobody asked for (arp_rep_unsolicited) or claims an IP "
+    "owned by another MAC (arp_ip_conflicts). "
+    "dhcp_rogue: a host that is not the DHCP server sends dhcp_offer or dhcp_ack. "
+    "dns_spoof: a host that is not the gateway (the only DNS server) sends dns_resp. "
+    "dhcp_starve: many different client MACs (dhcp_chaddrs) send DHCP DISCOVER and new ones keep "
+    "coming window after window; new_src_macs rises too, so prefer dhcp_starve over mac_flood "
+    "when dhcp_discover is present. A few new devices joining once is normal. "
+    "mac_flood: many never-seen source MACs (new_src_macs) without DHCP. "
+    "port_scan: one host sends SYN to many different destination ports (dst_ports grows with tcp_syn). "
+    "syn_flood: many SYN to one or very few ports (dst_ports small) and http_req stays near zero. "
+    "http_flood: many http_req to one port; the SYNs belong to real requests. "
+    "Values within normal_max are normal. ARP counters of zero mean it is not arp_spoof. "
+    "A feat_seg window has no single attacker MAC: use action block with target mac null, port null; "
+    "the controller finds the port. For feat_host the target is that host. "
+    "Do not invent MAC or IP addresses that are not in the input. "
     "Never block the gateway or DHCP server. "
-    "Decision rules: "
-    "if arp_ip_conflicts > 0, decide attack arp_spoof and action block for that window host; "
-    "if win==5 and arp_rep_unsolicited >= 5, decide attack arp_spoof and action block; "
-    "if a non-DHCP-server host sends dhcp_offer or dhcp_ack, decide dhcp_rogue and block; "
-    "do not unblock a host or port that still shows these attack signals. "
     "currently_blocked is true only when this window host or port is already blocked. "
-    "If currently_blocked is true and the window has no attack signals, "
-    "decide normal and action unblock for that host or port. "
-    "If currently_blocked is false, do not unblock. "
+    "If it is true and there are no attack signs, decide normal and action unblock. "
+    "If it is false, do not unblock. "
     "Schema: {\"decision\":\"attack|normal\",\"attack\":\"arp_spoof|mac_flood|dhcp_rogue|"
     "dhcp_starve|port_scan|syn_flood|dns_spoof|http_flood|null\",\"confidence\":0-1,"
     "\"action\":\"block|unblock|hold\",\"target\":{\"mac\":string|null,\"port\":int|null},"
     "\"reason\":\"short Korean\"}."
 )
+
+# 정상 트래픽 10.7분(2026-12-23 대조 실험)에서 나온 최댓값. 규칙 임계치가 아니라 평소 수준이다.
+NORMAL_MAX = {
+    1: {"tcp_syn": 6, "http_req": 4, "arp_rep_unsolicited": 0, "arp_ip_conflicts": 0},
+    5: {"tcp_syn": 12, "http_req": 6, "arp_rep_unsolicited": 0, "arp_ip_conflicts": 0},
+}
+HISTORY = 5
+_HISTORY_KEYS = (
+    "pkts", "arp_rep", "arp_rep_unsolicited", "arp_ip_conflicts", "dhcp_offer", "dhcp_ack",
+    "dhcp_discover", "dhcp_chaddrs", "new_src_macs", "src_macs", "tcp_syn", "tcp_synack_in",
+    "tcp_rst_in", "dst_ports", "dns_resp", "http_req",
+)
+# LLM에 물어볼 창을 고르는 낮은 기준(정상 최댓값 바로 위). 공격 판정은 LLM이 한다.
+ASK_SEG_NEW_MACS = 3
+ASK_SEG_CHADDRS = 2
 _SEQ = [0]
 
 
@@ -86,7 +113,9 @@ def suspicion_score(feat: dict) -> int:
                 and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS):
             score += 60
         if _n(feat, "dns_resp") > 0:
-            score += 20
+            # 게이트웨이의 정상 응답은 뒤로 미루고, 다른 호스트의 응답은 먼저 본다
+            mac = ((feat.get("host") or {}).get("mac") or "").lower()
+            score += 20 if mac in _dns_servers() else 75
     else:
         if feat.get("win") == 1 and (
                 _n(feat, "dhcp_discover") >= DHCP_STARVE_DISCOVER
@@ -94,6 +123,14 @@ def suspicion_score(feat: dict) -> int:
             score += 90
         if feat.get("win") == 1 and _n(feat, "new_src_macs") >= MAC_FLOOD_NEW_MACS:
             score += 85
+        if feat.get("win") == 5 and score == 0 and (
+                _n(feat, "new_src_macs") >= ASK_SEG_NEW_MACS
+                or _n(feat, "dhcp_chaddrs") >= ASK_SEG_CHADDRS):
+            score += 45
+    if feat.get("type") == "feat_host" and score < 55 and (
+            _n(feat, "tcp_syn") > NORMAL_MAX[5 if feat.get("win") == 5 else 1]["tcp_syn"]
+            or _n(feat, "http_req") > NORMAL_MAX[5 if feat.get("win") == 5 else 1]["http_req"]):
+        score = 55
     if score and feat.get("win") == 5:
         score += 10
     return score
@@ -129,14 +166,21 @@ def watched_target(feat: dict, watch_macs: set[str] | None,
     return False
 
 
-def feature_payload(feat: dict, currently_blocked: bool = False) -> dict:
-    """LLM에 보낼 특징. extra·경로·원본 패킷은 뺀다."""
-    keep = {k: v for k, v in feat.items() if k not in ("extra", "v")}
+def feature_payload(feat: dict, currently_blocked: bool = False,
+                    history: list[dict] | None = None) -> dict:
+    """LLM에 보낼 특징. extra·경로·원본 패킷은 뺀다.
+
+    호스트 역할은 게이트웨이·DHCP 서버만 알려 준다. 예전에는 h4가 role=attacker로 들어가
+    정답이 입력에 섞여 있었다.
+    """
+    now = {k: v for k, v in feat.items() if k not in ("extra", "v", "dst_port_values")}
+    keep = {"now": now, "history": history or [],
+            "normal_max": NORMAL_MAX.get(feat.get("win"), {})}
     keep["currently_blocked"] = bool(currently_blocked)
     keep["lab_hosts"] = [
-        {"role": h.role, "mac": h.mac, "ip": h.ip, "port": h.port}
-        for h in by_role("client") + by_role("attacker")
-        + by_role("gateway") + by_role("dhcp_server")
+        {"role": h.role if h.role in ("gateway", "dhcp_server") else "host",
+         "mac": h.mac, "ip": h.ip, "sw": h.sw, "port": h.port}
+        for h in HOSTS
     ]
     return keep
 
@@ -159,7 +203,9 @@ def _alert_from(feat: dict, got: dict, source: str) -> dict:
     if port is None:
         port = host.get("port") if feat.get("type") == "feat_host" else feat.get("port")
     ip = host.get("ip") if mac and host.get("mac") == mac else None
-    attacker = {"mac": mac, "ip": ip, "sw": host.get("sw") or feat.get("sw") or "s1",
+    sw = host.get("sw") or feat.get("sw")
+    # 구간 경보는 스위치도 모를 수 있다 → 컨트롤러가 모든 스위치에서 포트를 찾는다
+    attacker = {"mac": mac, "ip": ip, "sw": sw or ("s1" if mac or port is not None else None),
                 "port": port}
     attack = got["attack"]
     return make(
@@ -179,6 +225,7 @@ class LlmDetector:
         self.dedup = Deduper()
         self.legit_dhcp = {h.mac.lower() for h in by_role("dhcp_server")}
         self.last_query: dict[tuple, float] = {}
+        self._past: dict[tuple, deque] = {}
 
     def _rule_alert(self, feat: dict) -> dict | None:
         if feat.get("type") == "feat_host":
@@ -199,11 +246,28 @@ class LlmDetector:
                              "window": window_brief(feat)}
         return alert
 
+    @staticmethod
+    def _who(feat: dict) -> tuple:
+        host = feat.get("host") or {}
+        return (feat.get("type"), host.get("mac") or (feat.get("sw"), feat.get("port")),
+                feat.get("win"))
+
+    def remember(self, feat: dict) -> None:
+        """창이 나오는 순서대로 호출. 대기열에서 건너뛴 창도 history에는 남는다."""
+        if feat.get("type") in ("feat_host", "feat_seg"):
+            brief = {k: feat[k] for k in _HISTORY_KEYS if feat.get(k)}
+            self._past.setdefault(self._who(feat), deque(maxlen=60)).append((feat["ts"], brief))
+
+    def history(self, feat: dict) -> list[dict]:
+        past = list(self._past.get(self._who(feat), ()))     # 다른 스레드가 덧붙일 수 있어 복사
+        old = [(ts, b) for ts, b in past if ts < feat["ts"]][-HISTORY:]
+        return [{"sec_ago": round(feat["ts"] - ts, 1), **b} for ts, b in old]
+
     def _ask(self, feat: dict, currently_blocked: bool = False) -> dict | None:
         if self.client is None:
             return None
         prompt = json.dumps(
-            feature_payload(feat, currently_blocked), ensure_ascii=False)
+            feature_payload(feat, currently_blocked, self.history(feat)), ensure_ascii=False)
         try:
             resp = self.client.messages.create(
                 model=default_model(),

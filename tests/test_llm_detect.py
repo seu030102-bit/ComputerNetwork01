@@ -160,8 +160,12 @@ class TestDetect(unittest.TestCase):
         self.assertNotIn("extra", payload)
 
     def test_recovery_window_outranks_dns_noise(self):
-        dns = {**NORMAL, "dns_resp": 3, "pkts": 8}
+        gw = {"mac": "00:00:00:00:00:fe", "ip": "10.0.0.254", "sw": "s1", "port": 5}
+        dns = {**NORMAL, "host": gw, "dns_resp": 3, "pkts": 8}
         self.assertGreater(queue_priority(NORMAL, watched=True), suspicion_score(dns))
+        # 게이트웨이가 아닌 호스트의 DNS 응답은 잡음이 아니라 공격 의심
+        self.assertGreater(suspicion_score({**dns, "host": NORMAL["host"]}),
+                           queue_priority(NORMAL, watched=True))
         self.assertGreater(suspicion_score(HOST), queue_priority(NORMAL, watched=True))
         self.assertEqual(queue_priority(NORMAL, watched=False), 0)
 
@@ -179,6 +183,37 @@ class TestDetect(unittest.TestCase):
         self.assertIsNone(out["unblock"])
         sent = json.loads(fake.last_kw["messages"][0]["content"])
         self.assertFalse(sent["currently_blocked"])
+
+
+class TestFairInput(unittest.TestCase):
+    """정답 힌트가 없고, 구간 공격도 LLM이 직접 판정할 수 있어야 한다."""
+
+    @staticmethod
+    def seg(ts=1798290000.0, win=5, **kw):
+        from common.records import make
+        return make("feat_seg", ts=ts, win=win, sw=None, port=None, **kw)
+
+    def test_payload_does_not_name_the_attacker(self):
+        from llm.detect import SYSTEM, feature_payload
+        text = str(feature_payload(self.seg(new_src_macs=5)))
+        self.assertNotIn("attacker", text)
+        self.assertNotIn("00:00:00:00:00:04", SYSTEM)
+
+    def test_segment_block_without_target_is_accepted(self):
+        from llm.guard import check
+        d = {"decision": "attack", "attack": "mac_flood", "confidence": 0.9, "action": "block",
+             "target": {"mac": None, "port": None}, "reason": "x"}
+        self.assertIsNotNone(check(d, self.seg(new_src_macs=300))[0])
+        self.assertEqual(check({**d, "attack": "port_scan"}, self.seg(new_src_macs=300))[1], "no_target")
+
+    def test_slow_starvation_reaches_the_llm_with_history(self):
+        from llm.detect import LlmDetector, should_query
+        det = LlmDetector(client=object())
+        for i in range(3):
+            det.remember(self.seg(ts=1798290000.0 + 5 * i, dhcp_chaddrs=5, dhcp_discover=5))
+        now = self.seg(ts=1798290015.0, dhcp_chaddrs=5, dhcp_discover=5)
+        self.assertTrue(should_query(now))
+        self.assertEqual([h["sec_ago"] for h in det.history(now)], [15.0, 10.0, 5.0])
 
 
 if __name__ == "__main__":

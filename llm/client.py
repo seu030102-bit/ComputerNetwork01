@@ -407,6 +407,8 @@ class LlmClient:
 
         latency_ms = (time.monotonic() - t0) * 1000
         err_type = type(last_exc).__name__ if last_exc else "unknown"
+        if isinstance(last_exc, _GeminiHttpError):      # 속도 제한(429)과 서버 오류를 구분해 남김
+            err_type = f"GeminiHttp{last_exc.status_code}"
         self._write_log(ts=time.time(), purpose=purpose, model=model,
                         ok=False, error_type=err_type,
                         input_tokens=0, output_tokens=0,

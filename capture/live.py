@@ -194,6 +194,7 @@ class LlmBridge:
 
     def feed(self, rec: dict) -> None:
         self.release.observe(rec)       # LLM 대기열과 무관하게 모든 창을 바로 반영
+        self.detector.remember(rec)
         watched = False
         if self.blocked is not None:
             self.blocked.poll()
