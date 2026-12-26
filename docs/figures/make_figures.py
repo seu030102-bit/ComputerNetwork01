@@ -69,11 +69,12 @@ def dhcp() -> None:
     rows = list(csv.DictReader(open(DATA, encoding="utf-8")))
     vers = ["v1", "v2", "v3"]
     names = {"v1": "① 새 MAC 10개를 기다림\n(12/23, 팀 PC)", "v2": "② DHCP 새 MAC 2개면 차단\n(12/24, 팀 PC)",
-             "v3": "③ 버려진 MAC 3개면 차단\n(12/26, 검증 환경)"}
+             "v3": "③ 버려진 MAC 3개면 차단\n(12/26, 팀 PC)"}
     col = {"v1": "#9aa1ab", "v2": ORANGE, "v3": BLUE}
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4.3), dpi=200, gridspec_kw={"width_ratios": [1.45, 1], "wspace": 0.5})
     for i, v in enumerate(vers):
-        t = sorted(float(r["block_s"]) for r in rows if r["kind"] == "attack" and r["version"] == v)
+        t = sorted(float(r["block_s"]) for r in rows if r["kind"] == "attack" and r["version"] == v
+                   and r["env"] == "team-wsl2")
         y = len(vers) - 1 - i
         off = [(k - (len(t) - 1) / 2) * 0.115 for k in range(len(t))]
         a.scatter(t, [y + o for o in off], s=62, color=col[v], edgecolor="white", linewidth=1.4, zorder=3)
@@ -91,7 +92,8 @@ def dhcp() -> None:
     ns, w = [3, 6, 10], 0.3
     for j, v in enumerate(["v2", "v3"]):
         for i, n in enumerate(ns):
-            g = [r for r in rows if r["kind"] == "join" and r["version"] == v and int(r["devices"]) == n]
+            g = [r for r in rows if r["kind"] == "join" and r["version"] == v and r["env"] == "sandbox"   # 수정 전후 같은 환경
+                 and int(r["devices"]) == n]
             tot, ok = sum(int(r["devices"]) for r in g), sum(int(r["acked"]) for r in g)
             pct = 100 * ok / tot
             x = i + (j - .5) * (w + .08)

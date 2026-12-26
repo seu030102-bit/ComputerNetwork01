@@ -38,3 +38,17 @@ join,v3,sandbox,20261226-210419-dhcp_join_1,,,1,1,0
 join,v3,sandbox,20261226-210512-dhcp_join_3,,,3,3,0
 join,v3,sandbox,20261226-210604-dhcp_join_6,,,6,6,0
 join,v3,sandbox,20261226-210657-dhcp_join_10,,,10,10,0
+join,v3,team-wsl2,20261226-215919-dhcp_join_3,,,3,3,0
+join,v3,team-wsl2,20261226-220018-dhcp_join_6,,,6,6,0
+join,v3,team-wsl2,20261226-220119-dhcp_join_10,,,10,10,0
+join,v3,team-wsl2,20261226-220219-dhcp_join_3,,,3,3,0
+join,v3,team-wsl2,20261226-220317-dhcp_join_6,,,6,6,0
+join,v3,team-wsl2,20261226-220416-dhcp_join_10,,,10,10,0
+join,v3,team-wsl2,20261226-220517-dhcp_join_3,,,3,3,0
+join,v3,team-wsl2,20261226-220616-dhcp_join_6,,,6,6,0
+join,v3,team-wsl2,20261226-220715-dhcp_join_10,,,10,10,0
+attack,v3,team-wsl2,20261226-220815-dhcp_starve_slow,1.22,8.82,,,
+attack,v3,team-wsl2,20261226-221115-dhcp_starve_slow,1.53,8.73,,,
+attack,v3,team-wsl2,20261226-221419-dhcp_starve_slow,1.57,8.86,,,
+attack,v3,team-wsl2,20261226-221721-dhcp_starve_slow,1.65,8.8,,,
+attack,v3,team-wsl2,20261226-222019-dhcp_starve_slow,2.81,10.44,,,
