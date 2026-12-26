@@ -24,6 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 from eval.impact import GATEWAY, measure  # noqa: E402
 
+# 공격마다 피해가 드러나는 지표 (재생 화면에서 강조)
+KEY = {"arp_spoof": "h1", "dhcp_rogue": "fake", "dhcp_starve": "join", "http_flood": "web"}
 KO = {"arp_spoof": "ARP 스푸핑", "dhcp_rogue": "가짜 DHCP 서버", "dhcp_starve": "DHCP 고갈",
       "http_flood": "HTTP 플러드", "syn_flood": "SYN 플러드", "mac_flood": "MAC 플러딩",
       "port_scan": "포트 스캔", "dns_spoof": "DNS 스푸핑"}
@@ -46,6 +48,7 @@ def side(run: Path) -> dict:
     enforce = "enforce=0" not in (meta.get("notes") or "")
     web = [p for p in probes if p["probe"] == "web"]
     # 초마다 그때까지 쌓인 웹 성공/시도 (공격 시작 이후만)
+    # 큰 숫자 = 피해자 h1의 누적 웹 성공률 (점은 h1·h2 모두)
     ok = [0] * (dur + 1)
     tot = [0] * (dur + 1)
     pts = []
@@ -54,8 +57,9 @@ def side(run: Path) -> dict:
         if rel < 0:
             continue
         i = min(dur, int(rel))
-        tot[i] += 1
-        ok[i] += 1 if p["ok"] else 0
+        if p["host"] == "h1":
+            tot[i] += 1
+            ok[i] += 1 if p["ok"] else 0
         pts.append({"t": round(rel, 2), "host": p["host"], "ok": bool(p["ok"]), "ms": p.get("ms")})
     cum_ok = cum_tot = 0
     rate = []
@@ -67,10 +71,12 @@ def side(run: Path) -> dict:
             for a in jl(run / "actions.jsonl")
             if a.get("ok") and a.get("action") in ("block", "pre_drop") and a["ts"] >= s - 2]
     m = measure(run) or {}
-    joins = [p for p in probes if p["probe"] == "join"]
+    joins = [{"t": round(p["ts"] - s, 2), "ok": bool(p["ok"]),
+              "fake": bool(p["ok"] and p.get("router") and p["router"] != GATEWAY)}
+             for p in probes if p["probe"] == "join"]
     return {
         "run": run.name, "enforce": enforce, "dur": dur,
-        "web_pts": pts, "rate": rate,
+        "web_pts": pts, "rate": rate, "join_pts": joins,
         "block_t": round(min((a["t"] for a in acts), default=0), 2) if acts else None,
         "summary": {
             "web": f"{m.get('web_ok', 0)}/{m.get('web_n', 0)}",
@@ -79,6 +85,7 @@ def side(run: Path) -> dict:
             "join_ok": f"{m.get('join_ok', 0)}/{m.get('join_n', 0)}",
             "join_fake": m.get("join_fake", 0),
             "join_n": len(joins),
+            "web_all": f"{m.get('web_ok', 0)}/{m.get('web_n', 0)}",
         },
     }
 
@@ -98,7 +105,7 @@ def pairs(dirs: list[Path]) -> list[dict]:
         if False in m and True in m:
             off, on = side(m[False]), side(m[True])
             if off and on:
-                out.append({"scenario": scn, "title": KO.get(scn, scn), "off": off, "on": on,
+                out.append({"scenario": scn, "title": KO.get(scn, scn), "key": KEY.get(scn, "h1"), "off": off, "on": on,
                             "dur": max(off["dur"], on["dur"])})
     return out
 
@@ -126,6 +133,7 @@ header{padding:16px 20px 6px}h1{margin:0;font-size:20px}header p{margin:4px 0 0;
 svg.spark{width:100%;height:90px;display:block;margin:6px 0 2px}
 .dots{display:flex;flex-wrap:wrap;gap:3px;margin:6px 0;min-height:14px}.dot{width:10px;height:10px;border-radius:2px;background:#e3e7ec}.dot.ok{background:var(--grn)}.dot.bad{background:var(--red)}
 .rows{margin-top:8px;font-size:12.5px}.rows div{display:flex;justify-content:space-between;padding:2px 0;border-top:1px dashed var(--line)}
+.rows div.key{background:#fff7d6;border-top:1px solid #e9c46a;font-weight:700;padding:3px 4px}
 .blk{color:var(--grn);font-weight:600;font-size:12.5px;min-height:18px;margin-top:4px}
 footer{padding:0 20px 24px;color:var(--mut);font-size:12px;max-width:70em}
 .leg{color:var(--mut);font-size:12px}
@@ -149,7 +157,7 @@ function build(){const p=D[pi];const pair=$("#pair");pair.innerHTML="";p._sides=
 [["off",p.off],["on",p.on]].forEach(([cls,s])=>{const c=document.createElement("section");c.className="col "+cls;
 const sp=spark(s,p.dur);
 c.innerHTML=`<div class="tag">${cls==="off"?"⛔ 차단 끔":"🛡️ 차단 켬"}</div><h2>${p.title}</h2><div class="run">${s.run}</div>
-<div class="big"><span class="rate">–</span><small> % 웹 접속 성공 (누적)</small></div>
+<div class="big"><span class="rate">–</span><small> % 피해자 h1 웹 접속 성공 (누적)</small></div>
 <div class="bar"><i class="rfill"></i></div>
 <svg class="spark" viewBox="0 0 ${sp.w} ${sp.h}" preserveAspectRatio="none">
 <line x1="0" y1="${sp.Y(100)}" x2="${sp.w}" y2="${sp.Y(100)}" stroke="#d7dbe2" stroke-dasharray="3 3"/>
@@ -157,9 +165,10 @@ c.innerHTML=`<div class="tag">${cls==="off"?"⛔ 차단 끔":"🛡️ 차단 켬
 <line class="head" x1="0" x2="0" y1="0" y2="${sp.h}" stroke="#1d2330" stroke-width="1.5"/></svg>
 <div class="leg">웹 접속 시도 (h1·h2, 초록=성공 빨강=실패)</div><div class="dots"></div>
 <div class="blk"></div>
-<div class="rows"><div><span>h1 웹 접속</span><b class="sh1">–</b></div>
-<div><span>가로챈 패킷</span><b class="stook">${s.summary.took==null?"측정 안 함":s.summary.took}</b></div>
-${s.summary.join_n?`<div><span>새 기기 주소 받음</span><b>${s.summary.join_ok}</b></div><div><span>가짜 게이트웨이 받음</span><b style="color:${s.summary.join_fake?"#d62828":"inherit"}">${s.summary.join_fake}</b></div>`:""}</div>`;
+<div class="rows"><div class="${p.key==="h1"?"key":""}"><span>피해자 h1 웹 접속</span><b class="sh1">–</b></div>
+<div class="${p.key==="web"?"key":""}"><span>h1·h2 전체 웹 접속</span><b class="sall">–</b></div>
+<div><span>공격자에게 간 h1 패킷 (실험 전체)</span><b>${s.summary.took==null?"측정 안 함":s.summary.took}</b></div>
+${s.summary.join_n?`<div class="${p.key==="join"?"key":""}"><span>새 기기 주소 받음</span><b class="sjo">–</b></div><div class="${p.key==="fake"?"key":""}"><span>가짜 게이트웨이 받은 새 기기</span><b class="sjf">–</b></div>`:""}</div>`;
 pair.appendChild(c);p._sides[cls]={el:c,s,sp,line:$(".line",c),head:$(".head",c)}});
 $("#seek").max=p.dur;$("#foot").textContent=`실험 폴더 — 끔: ${p.off.run} · 켬: ${p.on.run}. 값은 eval/impact.py와 같은 기록에서 재생.`;
 t=0;setPlay(true);draw()}
@@ -171,8 +180,9 @@ o.head.setAttribute("x1",o.sp.X(t));o.head.setAttribute("x2",o.sp.X(t));
 const dots=$(".dots",o.el);const shown=s.web_pts.filter(w=>w.t<=t);
 if(dots.childElementCount!==shown.length){dots.innerHTML="";shown.forEach(w=>{const d=document.createElement("span");d.className="dot "+(w.ok?"ok":"bad");d.title=`${w.host} ${w.t}s ${w.ok?"성공":"실패"}${w.ms?" "+w.ms+"ms":""}`;dots.appendChild(d)})}
 const h1=shown.filter(w=>w.host==="h1");$(".sh1",o.el).textContent=`${h1.filter(w=>w.ok).length}/${h1.length}`;
+$(".sall",o.el).textContent=`${shown.filter(w=>w.ok).length}/${shown.length}`;
+const js=s.join_pts.filter(j=>j.t<=t);if($(".sjo",o.el)){$(".sjo",o.el).textContent=`${js.filter(j=>j.ok).length}/${js.length}`;const nf=js.filter(j=>j.fake).length;const e=$(".sjf",o.el);e.textContent=`${nf}/${js.length}`;e.style.color=nf?"#d62828":"inherit"}
 const blk=$(".blk",o.el);blk.textContent=(s.block_t!=null&&t>=s.block_t)?`🛡️ ${s.block_t.toFixed(1)}초에 공격자 차단`:(cls==="on"&&s.block_t!=null?`차단 예정: ${s.block_t.toFixed(1)}초`:"")}}
-function fmt(){}
 function tick(){const ts=Date.now();if(last!=null&&playing){t+=Math.min(1,(ts-last)/1000)*speed;if(t>=D[pi].dur){t=D[pi].dur;setPlay(false)}}last=ts;draw()}
 function setPlay(on){playing=on;$("#play").textContent=on?"❚❚ 일시정지":"▶ 재생";$("#play").classList.toggle("on",on)}
 $("#play").onclick=()=>{if(t>=D[pi].dur)t=0;setPlay(!playing)};$("#rew").onclick=()=>{t=0;draw()};

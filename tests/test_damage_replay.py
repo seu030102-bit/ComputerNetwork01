@@ -46,6 +46,19 @@ class Side(unittest.TestCase):
             s = side(d)
         self.assertEqual(len(s["web_pts"]), 1)       # 공격 전 접속은 뺀다
 
+    def test_headline_is_victim_h1_and_fake_gateway_counted(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = mkrun(Path(t) / "off", "dhcp_rogue", False, [(1, False)])
+            extra = [{"probe": "web", "host": "h2", "ts": T + 1.2, "ok": True, "ms": 2.0},
+                     {"probe": "join", "host": "h3", "ts": T + 5, "ok": True, "router": "10.0.0.4"},
+                     {"probe": "join", "host": "h3", "ts": T + 5, "ok": True, "router": "10.0.0.254"}]
+            with open(d / "impact.ndjson", "a", encoding="utf-8") as fh:
+                fh.write("\n" + "\n".join(json.dumps(x) for x in extra))
+            s = side(d)
+        self.assertEqual(s["rate"][1], 0.0)                 # h2의 성공은 h1 비율에 섞지 않음
+        self.assertEqual(len(s["web_pts"]), 2)              # 점은 h1·h2 모두
+        self.assertEqual([j["fake"] for j in s["join_pts"]], [True, False])
+
     def test_missing_impact_returns_empty(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t) / "x"
