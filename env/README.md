@@ -34,6 +34,7 @@ cd ComputerNetwork01          # 팀 저장소는 project/ 폴더 없이 루트�
 sudo python3 env/selfcheck.py                    # 환경 점검 (전부 [OK]여야 함)
 ```
 - Mininet은 Linux 전용입니다. root 권한이 필요합니다(`sudo`).
+- 설치 중 `iperf3`를 데몬으로 자동 시작할지 묻는 화면이 나오면 **No**를 고릅니다(실험이 직접 켭니다).
 - 마지막 줄 패키지: `python3-os-ken`(SDN 차단), `numpy`·`sklearn`·`joblib`(AI 모델),
   `matplotlib`(평가 그래프). 대시보드는 별도 venv를 씁니다(`dashboard/README.md`).
 - `selfcheck.py`가 확인하는 것: 필수 프로그램, scapy, ping, DNS, **DHCP 서버 OFFER**.
