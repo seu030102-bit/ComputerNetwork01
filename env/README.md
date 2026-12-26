@@ -54,6 +54,8 @@ sudo python3 env/run.py port_scan          # nmap 포트 스캔 (w11)
 sudo python3 env/run.py port_scan_slow     # 느린 포트 스캔(회피) (w11)
 sudo python3 env/run.py syn_flood          # SYN flood (w11)
 sudo python3 env/run.py syn_flood_slow     # 저속 SYN flood(회피) (w11)
+sudo python3 env/run.py dns_spoof          # DNS 스푸핑 (느린 변형: dns_spoof_slow)
+sudo python3 env/run.py http_flood         # HTTP 플러드 (느린 변형: http_flood_slow)
 sudo python3 env/run.py mixed_attack       # 정상 트래픽에 섞은 공격(회피) (w12)
 sudo python3 env/run.py mixed_arp_spoof   # 정상 트래픽에 섞은 느린 ARP 스푸핑(회피)
 sudo python3 env/run.py mixed_syn_flood   # 정상 트래픽에 섞은 저속 SYN flood(회피)
@@ -86,6 +88,14 @@ sudo ./integration_test.sh port_scan syn_flood   # 지정한 시나리오만
 # 실시간 시연 (12주차 완료 기준): 실험 중 캡처 → 규칙 경보 → SDN 차단
 sudo ./run_demo.sh arp_spoof --live --controller=remote
 sudo ./run_demo.sh syn_flood --live                # 차단 없이 실시간 경보만
+```
+
+스위치 3대에서 도는 `multi_*` 시나리오는 `run_demo.sh`나 `rehearsal.py`로 실행합니다(토폴로지를 자동으로 바꿉니다).
+
+```bash
+sudo ./run_demo.sh multi_two_arp --live --controller=remote
+sudo python3 env/rehearsal.py --set web            # DNS·HTTP 4종
+sudo python3 env/rehearsal.py --set multi          # 스위치 3대 6종 (AI 모델 필요: multi_dhcp_join_6)
 ```
 
 - `--live`는 `capture/live.py`(P2)를 먼저 띄워 `alerts_rule.jsonl`을 실험 중에 씁니다.
@@ -123,7 +133,7 @@ sudo python3 env/rehearsal.py --set alternate
 (패킷 시각까지 같아지지는 않습니다).
 
 - `run_demo.sh`는 `model/rf.joblib`·`eval/report.py`가 있으면 자동으로 쓰고, 없으면 건너뜁니다
-  (P3/P5 모듈이 아직 머지되지 않아도 그대로 동작).
+  (AI 모델 없이도 그대로 동작).
 - `integration_test.sh`는 파이프라인이 오류 없이 끝까지 돌고 기록 형식이 맞는지만 봅니다.
   `env/rehearsal.py --set slow --repeat 5`는 느린 공격 다섯 종류의 규칙 판정과 DHCP 저속 공격 AI 대조를 반복 기록합니다. `--set followup --repeat 5`는 DHCP AI와 저속 SYN 두 장면만 다시 시험합니다. `--set alternate`는 추가 공격자 h5를 씁니다.
 
@@ -132,7 +142,7 @@ sudo python3 env/rehearsal.py --set alternate
 | 파일 | 내용 |
 |---|---|
 | `hosts.py` | **호스트 정의(단일 기준).** MAC·IP·포트를 여기만 고치면 토폴로지와 meta.json에 함께 반영됨 |
-| `topo.py` | Mininet 토폴로지(스위치 1대 + 호스트 7대, 공격자 h4/h5) |
+| `topo.py` | Mininet 토폴로지(호스트 7대, 공격자 h4/h5). 스위치는 기본 1대, `LAB_TOPO=multi`면 3대 |
 | `scenarios.py` | 시나리오 정의(공격자, 대상, 속도, 회피 여부 → label에 반영) |
 | `run.py` | 실험 실행기: 망 구성(DNS·DHCP 서버 포함) → meta.json → 캡처 → 정상 트래픽 → 공격 → labels.jsonl |
 | `selfcheck.py` | 환경 점검(프로그램, ping, DNS, DHCP). 새로 세팅한 뒤 한 번 실행 |
@@ -144,6 +154,8 @@ sudo python3 env/rehearsal.py --set alternate
 | `attacks/dhcp_rogue.py` | 가짜 DHCP 서버 (w11) |
 | `attacks/port_scan.py` | nmap/scapy 포트 스캔 (w11) |
 | `attacks/syn_flood.py` | SYN flood (w11) |
+| `attacks/dns_spoof.py` | 위조 DNS 응답 |
+| `attacks/http_flood.py` | HTTP 플러드 |
 | `attacks/mixed_attack.py` | 정상 트래픽에 섞은 공격(회피, w12) — 배경 트래픽 뒤에 다른 공격을 숨김 |
 | `attacks/labguard.py` | 격리 환경 안전장치 |
 | `../run_demo.sh` | 데모 실행기(w12): 실험→캡처→추출→탐지→평가→형식검사를 한 번에 |
@@ -152,11 +164,19 @@ sudo python3 env/rehearsal.py --set alternate
 ## 토폴로지
 
 ```
+  기본 (스위치 1대). 공격자를 바꿔 보는 h5(10.0.0.5)는 p7에 있음
+
   h1(10.0.0.1)  h2(10.0.0.2)  h3(10.0.0.3)  h4(10.0.0.4, 공격자)
       │p1           │p2            │p3            │p4
       └─────────────┴──────[ s1 ]──┴─────────────┘
                            │p5          │p6
                       gw(10.0.0.254)  dhcp(10.0.0.253)
+
+  LAB_TOPO=multi (스위치 3대)
+
+  h2, h4(공격자) ──[ s2 ]──[ s1 ]──[ s3 ]── h3, h5(공격자)
+                             │
+                        h1, gw, dhcp
 ```
 
 ## 검증 상태 (2026-11-13, WSL2에서 실제 실행)

@@ -1,24 +1,61 @@
 # AI 기반 LAN 보안 플랫폼: ARP·DHCP 공격 탐지 및 자동 차단
 
-컴퓨터네트워크 2026-2 팀 프로젝트 (9~15주차) · 팀 **파이브 가이즈**
+컴퓨터네트워크 2026-2 팀 프로젝트 · 팀 **파이브 가이즈** (조현성, 김욱, 최대환, 송정훈, 박상언)
 
-주제 제출문은 [PROPOSAL.md](PROPOSAL.md)에 있습니다.
+가상 LAN에서 ARP 스푸핑, 가짜 DHCP 서버, DNS·HTTP 공격 등 8종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼입니다.
+
+**[최종 보고서](docs/final_report_ko.md)** · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
+
+![시스템 구성도](docs/figures/system.png)
+
+## 주요 결과
+
+| 질문 | 결과 |
+|---|---|
+| 기본 공격 6종을 실시간으로 막는가 | 30/30회 차단, 중앙값 0.8~2.7초 |
+| 규칙을 피하는 느린·섞인 공격은 | 평가 데이터에서 규칙만 33/42, **규칙+AI 42/42** (학습하지 않은 유형은 36/42) |
+| DNS·HTTP 공격, 스위치 3대, 공격자 2명은 | 9개 장면 45/45회 차단, 정상 통신 유지 |
+| 정상 기기를 잘못 막지 않는가 | 정상 트래픽 약 59분 경보 0건, 동시 접속한 114대 모두 정상 접속 |
+
+실제 장비가 아닌 가상 LAN(Mininet)에서 잰 값입니다. 측정 조건과 한계는 [보고서](docs/final_report_ko.md) 4절과 7절에 있습니다.
+
+![공격 중인 대시보드](docs/figures/dashboard.png)
+
+*스위치 두 대에서 공격자 2명이 동시에 ARP 스푸핑을 하는 중의 대시보드. 두 공격자가 각각 막혔고, 관리자가 버튼으로 풀 수 있습니다.*
+
+## 빠른 시작
+
+Ubuntu 24.04(WSL2 또는 VM)에서 [`env/README.md`](env/README.md)의 패키지를 설치한 뒤 실행합니다.
+
+```bash
+git clone https://github.com/seu030102-bit/ComputerNetwork01.git && cd ComputerNetwork01
+sudo python3 env/selfcheck.py                                    # 환경 점검
+sudo ./run_demo.sh arp_spoof --live --controller=remote          # 공격 → 탐지 → 차단
+sudo ./run_demo.sh multi_two_arp --live --controller=remote      # 스위치 3대, 공격자 2명
+PYTHONPATH=$PWD python3 -m unittest discover -s tests            # 단위 테스트
+```
+
+- 규칙이 놓치는 공격을 AI가 잡는 장면: [`model/README.md`](model/README.md)대로 모델을 만든 뒤 `sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`
+- LLM 모드: 키를 설정한 뒤([`llm/README.md`](llm/README.md)) `sudo -E ./run_demo.sh arp_spoof --llm --controller=remote --no-model`
+- 대시보드: [`dashboard/README.md`](dashboard/README.md)
 
 ## 해결하려는 문제
 
 ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격자가 ARP 스푸핑이나 가짜 DHCP 서버만으로 중간자 공격(MITM)을 할 수 있습니다. 일반 사용자는 이런 공격을 알아채기 어렵습니다.
 
-## 접근 방법
+## 탐지 대상 공격
 
-1. 격리된 가상 LAN(VM, Mininet)에서 **ARP 스푸핑부터** 재현하고, 이후 가짜 DHCP 서버, 웹(DNS·HTTP) 공격으로 단계적으로 넓힙니다.
-2. Scapy로 패킷을 실시간 캡처하고 ARP, DHCP, 플로우 특징을 추출합니다.
-3. **규칙 기반 탐지기**와 **AI 모델**(공개 데이터셋 Kitsune Network Attack으로 학습하고, 실험망 데이터로 추가 학습)로 공격을 판정합니다.
-4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(OS-Ken)가 공격자 포트를 자동으로 차단**합니다.
-5. 규칙, AI, 혼합 방식의 탐지율, 오탐률, 탐지 시간을 비교합니다.
+| 공격 | 계층 | 관련 실습 |
+|---|---|---|
+| ARP 스푸핑 / 중간자 공격 | L2 | w07 |
+| MAC 플러딩 (CAM 테이블 고갈) | L2 | w07 |
+| 가짜 DHCP 서버 / DHCP 고갈 | L3 | w05 |
+| 네트워크·포트 스캔 | L3/L4 | w04 |
+| SYN flood | L4 | w04 |
+| DNS 스푸핑 | L7 | w03 |
+| HTTP 플러드 | L7 | w03 |
 
-## 구현 현황 (2026-12-26 기준)
-
-위 계획과 실제 구현이 다른 부분을 먼저 적습니다. 자세한 수치는 [최종 보고서](docs/final_report_ko.md), 시연 순서는 [데모 대본](docs/demo.md)에 있습니다.
+## 구현 현황 (2026-12-27 기준)
 
 | 항목 | 상태 |
 |---|---|
@@ -34,41 +71,10 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | 정상 기기 동시 접속 | 한 포트에 새 기기 10대까지 동시에 DHCP로 접속해도 막지 않음. 12월 24일 코드는 6대부터 막았음 (`eval/results/w15/dhcp_join.md`) |
 | LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 9종을 시험해 유효한 25회 중 13회를 LLM이 먼저 맞게 탐지했다. 나머지는 규칙이 먼저 잡거나 LLM이 틀렸다. 느리고 호출 한도가 있어 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_live_20261227.md`) |
 
-시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은
-`sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`입니다 (먼저 `bash model/build_demo_model.sh`).
-LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblock --llm --controller=remote --no-model`로 확인합니다. 키 설정은 [`llm/README.md`](llm/README.md)를 봅니다.
-
-## 탐지 대상 공격
-
-| 공격 | 계층 | 관련 실습 |
-|---|---|---|
-| ARP 스푸핑 / 중간자 공격 | L2 | w07 |
-| MAC 플러딩 (CAM 테이블 고갈) | L2 | w07 |
-| 가짜 DHCP 서버 / DHCP 고갈 | L3 | w05 |
-| 네트워크·포트 스캔 | L3/L4 | w04 |
-| SYN flood | L4 | w04 |
-| DNS 스푸핑 | L7 | w03 |
-| HTTP 플러드 | L7 | w03 |
-
-## 시스템 구조
-
-```
-[env] 공격·정상 트래픽 발생
-        │
-        ▼
-[capture] 실시간 캡처 → 특징 추출 ──┬──▶ [model] AI 판정 ──┐
-                                    └──▶ [rules] 규칙 판정 ─┤
-                                                           ▼
-                                  [dashboard] 경보·근거 표시, 디스코드 알림
-                                  [sdn] 공격자 포트 자동 차단
-```
-
 ## 폴더 구조
 
 ```
 .
-├── README.md        프로젝트 개요 (이 파일)
-├── PROPOSAL.md      주제 제출문
 ├── common/          공용 기록 형식 도구 (records.py: 만들기·쓰기·읽기·검사)
 ├── env/             실험 환경, 공격·정상 시나리오 스크립트      (조현성)
 ├── capture/         패킷 캡처, 특징 추출                       (김욱)
@@ -78,15 +84,16 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 ├── dashboard/       Streamlit 대시보드, 알림                   (박상언)
 ├── llm/             경보 분석가, 실시간 LLM 탐지·차단·해제
 ├── eval/            비교 실험 스크립트, 결과                   (박상언)
-└── docs/            모듈 간 데이터 형식, 회의록, 보고서
+├── datasets/        실험망 수집 데이터 (특징과 라벨)
+├── tests/           단위 테스트
+├── scripts/         제출용 압축 도구
+└── docs/            보고서, 데이터 형식, 시연 대본, 이전 기록
 ```
 
-처음 실행할 때는 [`env/README.md`](env/README.md)의 환경 세팅 → [`CHECK.md`](CHECK.md)의 동작 확인
-순서로 따라 하세요. 시연은 [`docs/demo.md`](docs/demo.md), 코드 동결은
-[`docs/freeze.md`](docs/freeze.md)를 봅니다.
-
 모듈끼리 주고받는 데이터는 모두 [`docs/data-format.md`](docs/data-format.md) 형식을 따릅니다.
-파일을 넘기기 전에 `python common/records.py check <파일 또는 폴더>`로 검사합니다.
+파일을 넘기기 전에 `python3 common/records.py check <파일 또는 폴더>`로 검사합니다.
+
+`docs/`와 `eval/results/`에는 주차별 기록도 남아 있습니다. **수치가 다르면 최종 보고서를 기준으로 합니다.**
 
 ## 역할 분담
 
@@ -98,9 +105,34 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 | P4 | 송정훈 | 규칙 기반 탐지기, SDN 자동 차단 |
 | P5 | 박상언 | 대시보드, 알림, 비교 실험, 보고서 총괄 |
 
-## 추가 기능
+## 기술 스택
 
-다른 팀과 구분되는 점을 보여 주려고 넣는 기능입니다. 아래 일정표에서 ★로 표시합니다.
+Python 3, Scapy, Mininet, Open vSwitch, OS-Ken(OpenFlow 1.3), scikit-learn, SHAP(선택), Streamlit, Gemini·Claude API(선택), Ubuntu 24.04
+
+## 안전 수칙
+
+- 모든 공격 실험은 **격리된 가상 환경(VM, Mininet) 안에서만** 수행합니다.
+- 학교망, 공용 와이파이, 타인의 네트워크에서는 절대 실행하지 않습니다.
+- 캡처 파일을 올리기 전에 실제 MAC, IP 등 개인 식별 정보를 제거합니다.
+
+## 프로젝트 계획 (9주차에 세운 것)
+
+처음 계획과 실제가 다른 부분은 위 구현 현황을 봅니다.
+
+<details>
+<summary>접근 방법, 추가 기능, 주차별 일정 펼치기</summary>
+
+### 접근 방법
+
+1. 격리된 가상 LAN(VM, Mininet)에서 **ARP 스푸핑부터** 재현하고, 이후 가짜 DHCP 서버, 웹(DNS·HTTP) 공격으로 단계적으로 넓힙니다.
+2. Scapy로 패킷을 실시간 캡처하고 ARP, DHCP, 플로우 특징을 추출합니다.
+3. **규칙 기반 탐지기**와 **AI 모델**(공개 데이터셋 Kitsune Network Attack으로 학습하고, 실험망 데이터로 추가 학습)로 공격을 판정합니다.
+4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(OS-Ken)가 공격자 포트를 자동으로 차단**합니다.
+5. 규칙, AI, 혼합 방식의 탐지율, 오탐률, 탐지 시간을 비교합니다.
+
+### 추가 기능
+
+다른 팀과 구분되는 점을 보여 주려고 넣는 기능입니다. 아래 일정표에서 ★로 표시합니다. 다섯 가지 모두 구현했습니다.
 
 | 우선순위 | 기능 | 내용 | 담당 |
 |---|---|---|---|
@@ -110,7 +142,7 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 | 선택 | ☆ 경보 패킷 저장 | 경보 앞뒤 몇 초의 패킷을 pcap으로 저장하고 대시보드에서 내려받기 | 김욱 |
 | 선택 | ☆ 차단 해제 | 차단 시간 제한, 대시보드에서 관리자가 차단 해제 | 송정훈, 박상언 |
 
-## 일정
+### 일정
 
 | 주차 | 목표 |
 |---|---|
@@ -122,7 +154,7 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 | 14 | 오탐 줄이기, ★ 대응 시간 측정, ☆ 선택 기능, 최종 측정, 코드 동결 |
 | 15 | 보고서, 발표 자료, 데모 영상 |
 
-### 주차별 담당 업무
+#### 주차별 담당 업무
 
 **10주차: 각자 모듈 첫 동작**
 
@@ -188,12 +220,4 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 
 발표 흐름: 공격 재현 → 탐지 → 자동 차단 → 사전 차단 → 숨는 공격도 AI가 잡음
 
-## 기술 스택
-
-Python 3, Scapy, Mininet, OS-Ken(Ryu 후속), scikit-learn, SHAP, Streamlit, Wireshark, Ubuntu VM
-
-## 안전 수칙
-
-- 모든 공격 실험은 **격리된 가상 환경(VM, Mininet) 안에서만** 수행합니다.
-- 학교망, 공용 와이파이, 타인의 네트워크에서는 절대 실행하지 않습니다.
-- 캡처 파일을 올리기 전에 실제 MAC, IP 등 개인 식별 정보를 제거합니다.
+</details>

@@ -23,7 +23,7 @@
 | `tcp_synack_in`, `tcp_rst_in`, `icmp_unreach_in` | 받은 SYN+ACK / RST / ICMP 도달 불가 | port_scan(닫힌 포트 → RST) | 목적지 MAC 기준 |
 | `dst_ips`, `dst_ports` | 서로 다른 목적지 IP / TCP·UDP 포트 수 | port_scan | |
 | `top_dst_share` | 가장 많이 보낸 목적지 IP 비율 | syn_flood(한 곳 집중) | |
-| `dns_resp` | 보낸 DNS 응답 | dns_spoof(예정) | |
+| `dns_resp` | 보낸 DNS 응답 | dns_spoof | |
 
 ### feat_seg — 창 하나 × 스위치 포트 하나
 

@@ -4,7 +4,7 @@
 (공격 재현 → 캡처 → 특징 추출 → 규칙 탐지 → 성능 평가)
 
 ## 전제
-- Windows + WSL2 Ubuntu, 공통 환경 세팅(README/공지 2번) 완료
+- Windows + WSL2 Ubuntu, 공통 환경 세팅([`env/README.md`](env/README.md)) 완료, `sudo python3 env/selfcheck.py`가 모두 `[OK]`
 - **clone 받은 `ComputerNetwork01` 폴더 안에서** 실행합니다. `project/` 폴더는 없습니다.
 
 ## 한 번에 실행
@@ -30,6 +30,12 @@ python3 eval/evaluate.py "$D"
 
 **성공 판단:** 마지막 표에 `arp_spoof 탐지 1/1, 오탐 0`이 보이면 세팅 완료.
 
+## 실시간 차단까지 확인
+```bash
+sudo ./run_demo.sh arp_spoof --live --controller=remote
+```
+끝에 나오는 실험 폴더의 `actions.jsonl`에 `block` 기록이 있으면 성공입니다.
+
 ## 형식 검사 (파일 공유 전)
 ```bash
 python3 common/records.py check "$D"
@@ -39,7 +45,7 @@ python3 common/records.py check "$D"
 
 | 증상 | 원인 / 해결 |
 |---|---|
-| `mn: command not found` | 패키지 미설치 → 공지 2번 apt 설치 다시 |
+| `mn: command not found` | 패키지 미설치 → [`env/README.md`](env/README.md)의 apt 설치 다시 |
 | `permission denied`, `RTNETLINK` | `sudo` 빠짐 → `sudo python3 env/run.py …` |
 | `ModuleNotFoundError: common` | `export PYTHONPATH=$PWD` 안 했거나 폴더 위치 틀림 |
 | `capture.pcap 없음` | `--no-pcap`로 돌렸거나 OVS 미러 실패 → `env/run.py arp_spoof` 다시 |
