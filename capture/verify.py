@@ -54,7 +54,7 @@ OUTSIDE_GRACE = 2.0  # 라벨 구간 밖 흔적을 셀 때 앞뒤 여유(초)
 STRONG = {
     "arp_spoof": (3, 1), "mac_flood": (50, 20), "dhcp_starve": (10, 3),
     "dhcp_rogue": (1, 1), "port_scan": (20, 2), "syn_flood": (50, 5),
-    "dns_spoof": (1, 1),
+    "dns_spoof": (1, 1), "http_flood": (100, 30),
 }
 
 
@@ -93,6 +93,7 @@ def signature(attack: str, rec: dict, attacker_mac: str, known: set[str]) -> int
             "port_scan": rec["tcp_syn"],
             "syn_flood": rec["tcp_syn"],
             "dns_spoof": rec["dns_resp"],
+            "http_flood": rec.get("http_req", 0),
         }.get(attack, 0)
     if t == "feat_seg" and rec.get("port") is None and attack in FAKE_MAC_ATTACKS:
         return rec["new_src_macs"] if attack == "mac_flood" else rec["dhcp_discover"]

@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from dashboard.load import (  # noqa: E402
-    action_rows, alert_rows, file_sizes, is_live, list_runs, summarize,
+    action_rows, alert_rows, blocked_now, clip_rows, file_sizes, is_running, list_runs,
+    load_actions, request_unblock, summarize, traffic_rows,
     load_llm_analysis, save_llm_analysis,
 )
 
@@ -27,6 +28,44 @@ _REFRESH_DEFAULT = 5
 
 def _run_label(run_dir: Path, live: bool) -> str:
     return f"🔴 {run_dir.name}" if live else run_dir.name
+
+
+def _blocked_panel(run_dir: Path, running: bool) -> None:
+    """지금 막혀 있는 대상과 해제 버튼. 해제는 도는 중인 실험에서만 할 수 있다."""
+    st.subheader("지금 차단 중")
+    if not running:
+        st.caption("실험이 끝나 차단 규칙도 사라졌습니다. 해제는 실험이 도는 동안에만 할 수 있습니다.")
+        return
+    held = blocked_now(load_actions(run_dir), time.time())
+    if not held:
+        st.info("막혀 있는 대상이 없습니다.")
+        return
+    st.caption("해제해도 공격이 계속되면 다시 막습니다.")
+    for i, a in enumerate(held):
+        tgt = a.get("target") or {}
+        what = tgt.get("mac") or "포트 전체"
+        left, right = st.columns([5, 1])
+        left.write(f"**{what}** · {tgt.get('sw') or '-'} 포트 {tgt.get('port')} · {a.get('reason', '')}")
+        if right.button("차단 해제", key=f"unblock-{tgt.get('sw')}-{tgt.get('mac')}-{tgt.get('port')}-{i}"):
+            err = request_unblock(tgt.get("mac"), tgt.get("port"))
+            if err:
+                st.error(err)
+            else:
+                st.success("해제를 요청했습니다. 다음 갱신 때 차단 목록에 반영됩니다.")
+
+
+def _clip_panel(run_dir: Path) -> None:
+    st.subheader("경보 앞뒤 패킷")
+    clips = clip_rows(run_dir)
+    if not clips:
+        st.info("저장된 패킷이 없습니다. `run_demo.sh ... --live --clip`으로 실행하면 경보마다 저장합니다.")
+        return
+    i = st.selectbox("내려받을 경보", range(len(clips)), key="clip_sel",
+                     format_func=lambda n: f"{clips[n]['attack']} | {clips[n]['alert_id']} | "
+                                           f"패킷 {clips[n]['packets']}개")
+    st.download_button("pcap 내려받기", clips[i]["path"].read_bytes(),
+                       file_name=f"{run_dir.name}-{clips[i]['path'].name}",
+                       mime="application/vnd.tcpdump.pcap")
 
 
 def _llm_panel(run_dir: Path, alert_row_list: list[dict]) -> None:
@@ -126,7 +165,7 @@ def main() -> None:
             st.warning("data/runs 에 실험 결과가 없습니다. 먼저 env/run.py 를 실행하세요.")
             return
 
-        live_set = {r for r in runs if is_live(r)}
+        live_set = {r for r in runs if is_running(r)}
         labels = [_run_label(r, r in live_set) for r in runs]
         label_to_run = dict(zip(labels, runs))
 
@@ -141,7 +180,7 @@ def main() -> None:
         )
 
     run_dir = label_to_run[st.session_state.run_label]
-    is_running = run_dir in live_set
+    is_running_now = run_dir in live_set
 
     # 실험이 바뀌면 이전 파일 크기 초기화
     if st.session_state.get("prev_run") != run_dir.name:
@@ -158,7 +197,7 @@ def main() -> None:
     with col_title:
         st.subheader(f"실험: `{run_dir.name}`")
     with col_badge:
-        if is_running:
+        if is_running_now:
             st.success("🔴 LIVE")
         elif has_new:
             st.info("🔄 갱신됨")
@@ -170,6 +209,14 @@ def main() -> None:
     c2.metric("공격", ", ".join(s["attacks"]) or "-")
     c3.metric("경보 수", s["n_alerts"])
     c4.metric("차단 수", s["n_actions"])
+
+    # --- 트래픽 ---
+    st.subheader("트래픽 (최근 2분)")
+    traffic = traffic_rows(run_dir)
+    if traffic:
+        st.line_chart(traffic, x="초", y="패킷/초", height=200)
+    else:
+        st.info("특징 기록이 없습니다.")
 
     # --- 탐지기별 집계 ---
     st.subheader("탐지기별 경보 수")
@@ -193,6 +240,9 @@ def main() -> None:
         st.dataframe(arows, use_container_width=True)
     else:
         st.info("차단 기록 없음.")
+
+    _blocked_panel(run_dir, is_running_now)
+    _clip_panel(run_dir)
 
     # --- 호스트 구성 ---
     with st.expander("호스트 구성"):

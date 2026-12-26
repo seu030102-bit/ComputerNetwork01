@@ -13,6 +13,8 @@ alerts_rule.jsonl 을 만듭니다. 형식은 docs/data-format.md 2.4.
   R5 dhcp_starve     : feat_seg.dhcp_discover 또는 dhcp_chaddrs 급증 (1초창)
   R6 port_scan       : feat_host.dst_ports ≥ 임계치 또는 60초 목적지 포트 누적
   R7 syn_flood       : feat_host.tcp_syn 높고 dst_ports 낮음
+  R8 dns_spoof       : 정상 DNS 서버가 아닌 MAC이 DNS 응답 전송
+  R9 http_flood      : feat_host.http_req 급증 (1초/5초창)
 
 같은 (공격자, 공격)은 10초에 한 번만 경보(data-format 2.4).
 임계치는 w11_lab 데이터(정상 대비)로 잡았습니다.
@@ -29,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from capture.features import legit_dns_from_meta  # noqa: E402
 from common.records import make, read, write  # noqa: E402
 
 # 임계치 (w11_lab: 정상 dst_ports≤24, tcp_syn≤16 / 공격은 훨씬 큼)
@@ -45,7 +48,10 @@ MAC_FLOOD_5S_NEW_MACS = 40  # 저속 플러딩: 5초 동안 새 출발지 MAC
 PORT_SCAN_SLOW_WINDOW_SEC = 60.0
 PORT_SCAN_SLOW_UNIQUE_PORTS = 40
 PORT_SCAN_SLOW_MIN_SYN = 35
+HTTP_FLOOD_REQ = 20         # 1초 창
+HTTP_FLOOD_5S_REQ = 15      # 5초 창: 저속 플러드
 DEDUP_SEC = 10.0
+HTTP_RETRY_SEC = 60.0
 
 
 class Deduper:
@@ -148,6 +154,7 @@ def detect(run_dir: Path) -> None:
 
     meta = _load_meta(run_dir)
     legit_dhcp = {m.lower() for m in (meta.get("dhcp_servers") or [])}
+    legit_dns = legit_dns_from_meta(meta)
 
     dedup = Deduper()
     slow_state = SlowRuleState()
@@ -157,7 +164,7 @@ def detect(run_dir: Path) -> None:
         for r in feats:
             alert = None
             if r["type"] == "feat_host":
-                alert = _host_alert(r, legit_dhcp, dedup, slow_state)
+                alert = _host_alert(r, legit_dhcp, dedup, slow_state, legit_dns)
             elif r["type"] == "feat_seg":
                 alert = _seg_alert(r, dedup)
             if alert:
@@ -167,7 +174,8 @@ def detect(run_dir: Path) -> None:
 
 
 def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
-                slow_state: SlowRuleState | None = None):
+                slow_state: SlowRuleState | None = None,
+                legit_dns: set[str] | None = None):
     host = r["host"]
     mac = (host.get("mac") or "").lower()
 
@@ -208,8 +216,29 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
                                  "dhcp_ack": r.get("dhcp_ack", 0),
                                  "legit_dhcp_servers": sorted(legit_dhcp)})
 
+    # R8: DNS 스푸핑. 서버 목록을 모르면(legit_dns=None) 판단하지 않는다.
+    dns_resp = int(r.get("dns_resp") or 0)
+    if legit_dns is not None and dns_resp > 0 and mac and mac not in legit_dns:
+        if dedup.allow(("dns_spoof", mac), r["ts"]):
+            return _mk(r, host, "dns_rogue_resp", attack="dns_spoof", score=1.0,
+                       summary=f"{mac}가 정상 DNS 서버가 아닌데 DNS 응답 {dns_resp}회 전송",
+                       evidence={"dns_resp": dns_resp,
+                                 "legit_dns_servers": sorted(legit_dns)})
+
     dst_ports = int(r.get("dst_ports") or 0)
     tcp_syn = int(r.get("tcp_syn") or 0)
+
+    # R9: HTTP 플러드. 요청마다 연결을 새로 맺어 SYN도 많으므로 R7보다 먼저 본다.
+    http_req = int(r.get("http_req") or 0)
+    if http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ):
+        if dedup.allow(("http_flood", mac), r["ts"]):
+            return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
+                       summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
+                       evidence={"http_req": http_req, "tcp_syn": tcp_syn,
+                                 "dst_ports": dst_ports})
+        # 연결 대부분이 실제 요청으로 이어졌으면 같은 창을 syn_flood로 다시 경보하지 않는다.
+        if http_req * 2 >= tcp_syn:
+            return None
 
     # R6: 포트 스캔 (목적지 포트 폭증 + SYN도 어느 정도)
     if dst_ports >= PORT_SCAN_DST_PORTS and tcp_syn >= PORT_SCAN_MIN_SYN:
@@ -219,8 +248,12 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
                        evidence={"dst_ports": dst_ports, "tcp_syn": tcp_syn,
                                  "tcp_rst_in": r.get("tcp_rst_in", 0)})
 
+    # 차단된 HTTP 플러드는 요청이 끊기고 SYN 재시도만 미러에 남는다. 같은 공격을 syn_flood로 또 알리지 않는다.
+    http_retry = r["ts"] - dedup.last.get(("http_flood", mac), float("-inf")) < HTTP_RETRY_SEC
+
     # R7: SYN flood (SYN 많음 + 포트 소수 → 스캔과 구분)
-    if tcp_syn >= SYN_FLOOD_TCP_SYN and dst_ports <= SYN_FLOOD_MAX_PORTS:
+    if (not http_retry and tcp_syn >= SYN_FLOOD_TCP_SYN
+            and dst_ports <= SYN_FLOOD_MAX_PORTS):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood", attack="syn_flood", score=1.0,
                        summary=f"{mac}가 SYN {tcp_syn}개 "
@@ -230,7 +263,7 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
 
     # R7b: 저속 SYN flood. 5초 창에서 기존 단일창 기준(25)을 넘지 않는
     # 공격을 검증된 정상 대조와 분리한다. 큰 임계치는 기존 R7이 담당한다.
-    if (r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
+    if (not http_retry and r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
             and dst_ports <= SYN_FLOOD_MAX_PORTS):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood_slow", attack="syn_flood", score=0.9,

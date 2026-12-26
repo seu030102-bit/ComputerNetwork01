@@ -106,6 +106,15 @@ class TestDetect(unittest.TestCase):
         self.assertEqual(out["alert"]["attack"], "arp_spoof")
         self.assertEqual(out["alert"]["attacker"]["mac"], "00:00:00:00:00:04")
 
+    def test_repeated_llm_alert_is_sent_once_per_10s(self):
+        det = LlmDetector(client=Fake({
+            "decision": "attack", "attack": "arp_spoof", "confidence": 0.93,
+            "action": "block", "target": {"mac": "00:00:00:00:00:04", "port": 4},
+            "reason": "게이트웨이 IP를 사칭",
+        }), fallback=False)
+        got = [bool(det.feed({**HOST, "ts": HOST["ts"] + dt})["alert"]) for dt in (0, 3, 6, 11)]
+        self.assertEqual(got, [True, False, False, True])
+
     def test_failed_llm_falls_back_to_rule(self):
         det = LlmDetector(client=Fake("not-json"), fallback=True)
         out = det.feed(HOST)
@@ -160,8 +169,12 @@ class TestDetect(unittest.TestCase):
         self.assertNotIn("extra", payload)
 
     def test_recovery_window_outranks_dns_noise(self):
-        dns = {**NORMAL, "dns_resp": 3, "pkts": 8}
+        gw = {"mac": "00:00:00:00:00:fe", "ip": "10.0.0.254", "sw": "s1", "port": 5}
+        dns = {**NORMAL, "host": gw, "dns_resp": 3, "pkts": 8}
         self.assertGreater(queue_priority(NORMAL, watched=True), suspicion_score(dns))
+        # 게이트웨이가 아닌 호스트의 DNS 응답은 잡음이 아니라 공격 의심
+        self.assertGreater(suspicion_score({**dns, "host": NORMAL["host"]}),
+                           queue_priority(NORMAL, watched=True))
         self.assertGreater(suspicion_score(HOST), queue_priority(NORMAL, watched=True))
         self.assertEqual(queue_priority(NORMAL, watched=False), 0)
 
@@ -179,6 +192,66 @@ class TestDetect(unittest.TestCase):
         self.assertIsNone(out["unblock"])
         sent = json.loads(fake.last_kw["messages"][0]["content"])
         self.assertFalse(sent["currently_blocked"])
+
+
+class TestFairInput(unittest.TestCase):
+    """정답 힌트가 없고, 구간 공격도 LLM이 직접 판정할 수 있어야 한다."""
+
+    @staticmethod
+    def seg(ts=1798290000.0, win=5, **kw):
+        from common.records import make
+        return make("feat_seg", ts=ts, win=win, sw=None, port=None, **kw)
+
+    def test_payload_does_not_name_the_attacker(self):
+        from llm.detect import SYSTEM, feature_payload
+        text = str(feature_payload(self.seg(new_src_macs=5)))
+        self.assertNotIn("attacker", text)
+        self.assertNotIn("00:00:00:00:00:04", SYSTEM)
+
+    def test_segment_block_without_target_is_accepted(self):
+        from llm.guard import check
+        d = {"decision": "attack", "attack": "mac_flood", "confidence": 0.9, "action": "block",
+             "target": {"mac": None, "port": None}, "reason": "x"}
+        self.assertIsNotNone(check(d, self.seg(new_src_macs=300))[0])
+        self.assertEqual(check({**d, "attack": "port_scan"}, self.seg(new_src_macs=300))[1], "no_target")
+
+    def test_slow_starvation_reaches_the_llm_with_history(self):
+        from llm.detect import LlmDetector, should_query
+        det = LlmDetector(client=object())
+        for i in range(3):
+            det.remember(self.seg(ts=1798290000.0 + 5 * i, dhcp_chaddrs=5, dhcp_discover=5))
+        now = self.seg(ts=1798290015.0, dhcp_chaddrs=5, dhcp_discover=5)
+        self.assertTrue(should_query(now))
+        self.assertEqual([h["sec_ago"] for h in det.history(now)], [15.0, 10.0, 5.0])
+
+    def test_slow_scan_is_asked_after_ports_add_up(self):
+        from common.records import endpoint
+        from llm.detect import LlmDetector, should_query
+        det = LlmDetector(client=object())
+        asked = []
+        for i in range(4):
+            ports = list(range(1 + 5 * i, 6 + 5 * i))
+            rec = {**HOST, "ts": 1798290000.0 + 5 * i, "win": 5, "arp_ip_conflicts": 0,
+                   "arp_rep_unsolicited": 0, "tcp_syn": 5, "dst_ports": 5, "dst_port_values": ports,
+                   "host": endpoint("00:00:00:00:00:04", "10.0.0.4", "s1", 4)}
+            asked.append(should_query(det.remember(rec)))
+        self.assertEqual(asked, [False, True, True, True])
+
+    def test_gateway_dns_answers_do_not_use_quota(self):
+        from llm.detect import should_query
+        gw = {"mac": "00:00:00:00:00:fe", "ip": "10.0.0.254", "sw": "s1", "port": 5}
+        self.assertFalse(should_query({**NORMAL, "host": gw, "dns_resp": 3, "pkts": 8}))
+
+
+class TestRateLimiter(unittest.TestCase):
+    def test_rolling_minute(self):
+        from llm.client import RateLimiter
+        lim = RateLimiter(2)
+        lim.note(0.0)
+        lim.note(1.0)
+        self.assertFalse(lim.ready(59.0))
+        self.assertTrue(lim.ready(60.5))
+        self.assertTrue(RateLimiter(0).ready(0.0))
 
 
 if __name__ == "__main__":

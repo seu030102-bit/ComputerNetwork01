@@ -49,9 +49,9 @@ sudo python3 env/rehearsal.py --set all
 tar xzf datasets/w11_lab.tar.gz
 ```
 
-- [ ] 위 명령이 README에 적힌 설치만으로 통과 (이미 패키지가 깔린 PC가 아닌 **새 Ubuntu**에서 한 번)
+- [x] 위 명령이 README에 적힌 설치만으로 통과 (이미 패키지가 깔린 PC가 아닌 **새 Ubuntu**에서 한 번) → 2026-12-27 확인 (`eval/results/w15/fresh_ubuntu_20261227.md`)
 - [ ] 최종 성능표·대응 시간표를 만든 명령과 데이터가 문서에 있음
-- [ ] 저장소에 pcap, 모델 파일, 웹훅 URL, API 키가 없음
+- [x] 저장소에 pcap, 모델 파일, 웹훅 URL, API 키가 없음 → 2026-12-27 확인
 - [ ] README의 기술 스택·일정이 실제와 같음
 
 ## 3. 동결 표시

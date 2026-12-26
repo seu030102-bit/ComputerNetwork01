@@ -53,6 +53,10 @@ def attack_signal(feat: dict, legit_dhcp: set[str]) -> str | None:
         return "arp_unsolicited"
     if mac not in legit_dhcp and (_n(feat, "dhcp_offer") or _n(feat, "dhcp_ack")):
         return "dhcp_server_msg"
+    if _n(feat, "dns_resp") and mac not in {h.mac.lower() for h in by_role("gateway")}:
+        return "dns_resp"
+    if _n(feat, "http_req") >= (6 if win == 1 else 12):
+        return "http_req"
     if _n(feat, "tcp_syn") >= (10 if win == 1 else 18):    # 정상 최대 6 / 16
         return "tcp_syn"
     if _n(feat, "dst_ports") >= 30 and _n(feat, "tcp_syn") >= 10:

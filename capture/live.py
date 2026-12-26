@@ -103,6 +103,7 @@ class RuleBridge:
         self.dedup = Deduper()
         self.slow_rule_state = SlowRuleState()
         self.legit_dhcp = {h.mac for h in by_role("dhcp_server")}
+        self.legit_dns = {h.mac for h in by_role("gateway")}
         self.out = open(run_dir / "alerts_rule.jsonl", "a", encoding="utf-8")
         self.inbox = None
         if inbox is not None:
@@ -117,7 +118,8 @@ class RuleBridge:
 
     def feed(self, rec: dict) -> None:
         if rec["type"] == "feat_host":
-            alert = self._host(rec, self.legit_dhcp, self.dedup, self.slow_rule_state)
+            alert = self._host(rec, self.legit_dhcp, self.dedup, self.slow_rule_state,
+                               self.legit_dns)
         else:
             alert = self._seg(rec, self.dedup)
         if not alert:
@@ -192,6 +194,7 @@ class LlmBridge:
 
     def feed(self, rec: dict) -> None:
         self.release.observe(rec)       # LLM 대기열과 무관하게 모든 창을 바로 반영
+        rec = self.detector.remember(rec)
         watched = False
         if self.blocked is not None:
             self.blocked.poll()
@@ -213,6 +216,11 @@ class LlmBridge:
                     self._cv.wait(0.2)
                 if not self._q and self._stop:
                     return
+                if self._q[0][0] < 0 and not self.detector.limiter.ready(time.time()):
+                    if self._stop:
+                        return          # 실험이 끝났다. 한도가 풀리기를 기다리지 않는다
+                    self._cv.wait(0.2)  # 기다리는 동안 더 의심스러운 창이 오면 그것부터 본다
+                    continue
                 _score, _seq, rec = self._q.pop(0)
             try:
                 self._handle(rec)

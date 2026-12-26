@@ -41,7 +41,7 @@ class HostAgg:
                  "arp_rep_unsolicited", "claims", "conflicts",
                  "dhcp_offer", "dhcp_ack", "dhcp_discover",
                  "tcp_syn", "tcp_synack_in", "tcp_rst_in", "icmp_unreach_in",
-                 "dns_resp", "dst_ip_count", "dst_port_set", "syn_port_set", "ip")
+                 "dns_resp", "http_req", "dst_ip_count", "dst_port_set", "syn_port_set", "ip")
 
     def __init__(self):
         for f in self.__slots__:
@@ -89,6 +89,18 @@ def legit_dhcp_from_env() -> set[str]:
     return {h.mac for h in HOSTS if h.role == "dhcp_server"}
 
 
+def legit_dns_from_meta(meta: dict) -> set[str] | None:
+    """정상 DNS 서버 MAC (실험망에서는 게이트웨이). 모르면 None → DNS 규칙을 끔."""
+    macs = {m.lower() for m in meta.get("dns_servers") or []}
+    macs |= {h["mac"].lower() for h in meta.get("hosts", []) if h.get("role") == "gateway"}
+    return macs or None
+
+
+def legit_dns_from_env() -> set[str]:
+    from env.hosts import HOSTS
+    return {h.mac.lower() for h in HOSTS if h.role == "gateway"}
+
+
 def hosts_from_meta(meta: dict) -> tuple[dict, dict]:
     """meta.json → (MAC→(sw, port), MAC→IP)."""
     mac2port, mac2ip = {}, {}
@@ -100,8 +112,8 @@ def hosts_from_meta(meta: dict) -> tuple[dict, dict]:
 
 def hosts_from_env() -> tuple[dict, dict]:
     """env/hosts.py(토폴로지 단일 기준) → 같은 표. 실시간에는 meta.json이 실험 끝에 생기므로 이걸 씀."""
-    from env.hosts import HOSTS, SWITCH
-    return ({h.mac: (SWITCH, h.port) for h in HOSTS}, {h.mac: h.ip for h in HOSTS})
+    from env.hosts import HOSTS
+    return ({h.mac: (h.sw, h.port) for h in HOSTS}, {h.mac: h.ip for h in HOSTS})
 
 
 class FeatureAggregator:
@@ -209,6 +221,8 @@ class FeatureAggregator:
                         h.tcp_syn += 1
                         if p.tcp_dport:
                             h.syn_port_set.add(p.tcp_dport)
+                    if p.http_req:
+                        h.http_req += 1
                 elif p.udp_dport is not None:
                     if p.udp_dport:
                         h.dst_port_set.add(p.udp_dport)
@@ -311,7 +325,8 @@ class FeatureAggregator:
                 icmp_unreach_in=h.icmp_unreach_in,
                 dst_ips=len(h.dst_ip_count), dst_ports=len(h.dst_port_set),
                 dst_port_values=sorted(h.syn_port_set),
-                top_dst_share=round(top, 4), dns_resp=h.dns_resp))
+                top_dst_share=round(top, 4), dns_resp=h.dns_resp,
+                http_req=h.http_req))
         return recs
 
     def _seg_records(self, w, idx, aggs) -> list:

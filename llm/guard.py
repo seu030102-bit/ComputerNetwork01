@@ -10,6 +10,7 @@ from env.hosts import HOSTS
 
 ACTIONS = ("block", "unblock", "hold")
 DECISIONS = ("attack", "normal")
+SEGMENT = ("mac_flood", "dhcp_starve")
 INFRA_MACS = {h.mac.lower() for h in HOSTS if h.role in ("gateway", "dhcp_server")}
 KNOWN_MACS = {h.mac.lower() for h in HOSTS}
 KNOWN_IPS = {h.ip for h in HOSTS}
@@ -106,7 +107,9 @@ def check(decision: dict, feat: dict) -> tuple[dict | None, str]:
             return None, "target_mismatch"
         if mac in INFRA_MACS:
             return None, "infra"
-        if mac is None and port is None:
+        if mac is None and port is None and not (
+                action == "block" and feat.get("type") == "feat_seg" and attack in SEGMENT):
+            # 위조 MAC 공격의 구간 창은 대상이 원래 비어 있다. 포트는 컨트롤러가 찾는다
             return None, "no_target"
 
     return {

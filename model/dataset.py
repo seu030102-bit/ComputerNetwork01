@@ -38,6 +38,7 @@ EVIDENCE = {
     #  ARP 요청 2~3개짜리 창을 arp_spoof로 오탐함. 13주차 데이터)
     "arp_spoof": ("arp_rep", "arp_grat"),
     "dns_spoof": ("dns_resp",),
+    "http_flood": ("http_req",),
     "dhcp_rogue": ("dhcp_offer", "dhcp_ack"),
     "dhcp_starve": ("dhcp_discover",),
     "syn_flood": ("tcp_syn",),

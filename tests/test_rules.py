@@ -180,5 +180,60 @@ class TestDetectRun(unittest.TestCase):
         self.assertEqual(alerts[0]["attacker"]["mac"], ATK["mac"])
 
 
+GW = endpoint("00:00:00:00:00:fe", "10.0.0.254", "s1", 5)
+
+
+class TestWebRules(unittest.TestCase):
+    def web(self, rec, dns=(GW["mac"],)):
+        a = detect._host_alert(rec, LEGIT, detect.Deduper(), legit_dns=set(dns))
+        return a and a["attack"]
+
+    def test_dns_response_from_non_server(self):
+        self.assertEqual(self.web(host(dns_resp=1)), "dns_spoof")
+
+    def test_dns_response_from_server_is_quiet(self):
+        self.assertIsNone(self.web(host(ep=GW, dns_resp=30)))
+
+    def test_unknown_dns_server_list_disables_rule(self):
+        self.assertIsNone(host_attack(host(dns_resp=5)))
+
+    def test_http_flood_is_not_syn_flood(self):
+        self.assertEqual(self.web(host(http_req=50, tcp_syn=50, dst_ports=1)), "http_flood")
+
+    def test_http_flood_stays_one_type_while_deduped(self):
+        d = detect.Deduper()
+        got = [detect._host_alert(host(ts=T + i, http_req=50, tcp_syn=52, dst_ports=1), LEGIT, d,
+                                  legit_dns=set()) for i in range(5)]
+        self.assertEqual([a["attack"] for a in got if a], ["http_flood"])
+
+    def test_syn_retries_after_http_block_are_not_a_second_attack(self):
+        d = detect.Deduper()
+        got = [detect._host_alert(host(ts=T + i, http_req=h, tcp_syn=50, dst_ports=1), LEGIT, d,
+                                  legit_dns=set()) for i, h in ((0, 50), (1, 0), (11, 0), (59, 0))]
+        self.assertEqual([a["attack"] for a in got if a], ["http_flood"])
+
+    def test_syn_flood_with_a_few_requests_is_still_syn_flood(self):
+        self.assertEqual(self.web(host(http_req=3, tcp_syn=200, dst_ports=1)), "syn_flood")
+
+    def test_slow_http_flood_uses_5s_window(self):
+        self.assertIsNone(self.web(host(http_req=4, tcp_syn=4, dst_ports=1)))
+        self.assertEqual(self.web(host(win=5, http_req=20, tcp_syn=20, dst_ports=1)), "http_flood")
+
+
+class TestWebParsing(unittest.TestCase):
+    @staticmethod
+    def tcp(payload: bytes) -> bytes:
+        ip = bytes([0x45, 0]) + (40 + len(payload)).to_bytes(2, "big") + bytes(5) + b"\x06" + bytes(2)
+        ip += bytes([10, 0, 0, 4, 10, 0, 0, 254])
+        seg = (40000).to_bytes(2, "big") + (8000).to_bytes(2, "big") + bytes(8) + b"\x50\x18" + bytes(6)
+        return bytes(12) + b"\x08\x00" + ip + seg + payload
+
+    def test_http_request_line(self):
+        from capture.fastparse import parse
+        self.assertTrue(parse(T, self.tcp(b"GET / HTTP/1.1\r\n\r\n")).http_req)
+        self.assertIsNone(parse(T, self.tcp(b"HTTP/1.0 200 OK\r\n")).http_req)
+        self.assertIsNone(parse(T, self.tcp(b"")).http_req)
+
+
 if __name__ == "__main__":
     unittest.main()

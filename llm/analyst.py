@@ -68,6 +68,9 @@ _TEMPLATES = {
                   "공격자 MAC·포트를 차단하고, 대상 서비스의 연결 상태를 확인한다."),
     "dns_spoof": ("정상 DNS 서버가 아닌 호스트가 DNS 응답을 보냄(DNS 스푸핑).",
                   "해당 MAC·포트를 차단하고, 클라이언트의 DNS 캐시를 비운다."),
+    "http_flood": ("한 호스트가 웹 서버에 HTTP 요청을 대량으로 보냄(HTTP 플러드). "
+                   "서버의 처리 자원을 소진시킬 수 있다.",
+                   "공격자 MAC·포트를 차단하고, 웹 서버의 응답 상태를 확인한다."),
 }
 _UNKNOWN = ("알려진 유형에 맞는 설명이 없는 경보.", "원본 경보와 근거를 사람이 확인한다.")
 
@@ -78,6 +81,7 @@ _EVIDENCE_LABEL = {
     "dhcp_discover": "DHCP DISCOVER 수", "dhcp_chaddrs": "서로 다른 chaddr 수",
     "new_src_macs": "새 출발지 MAC 수", "src_macs": "출발지 MAC 수",
     "dst_ports": "목적지 포트 수", "tcp_syn": "SYN 수", "dst_ips": "목적지 IP 수",
+    "dns_resp": "DNS 응답 수", "http_req": "HTTP 요청 수",
 }
 
 

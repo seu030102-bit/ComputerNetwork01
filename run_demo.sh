@@ -22,6 +22,7 @@
 #   --llm                  실험 중 LLM이 특징을 보고 탐지·차단·해제를 결정 (--live 자동 포함).
 #                          호출 실패 시 규칙 탐지로 대체. --ai 와는 같이 쓰지 않음
 #                          (.venv-model/bin/python 자동 사용; AI_PYTHON, AI_MODEL, AI_THRESHOLDS로 변경 가능)
+#   --clip                 경보마다 앞뒤 5초 패킷을 실험 폴더의 alert_pcaps/ 에 저장 (대시보드에서 내려받기)
 #   --quiet                진행 메시지 생략, 마지막 요약만 출력
 #
 # 예:
@@ -41,6 +42,7 @@ QUIET=0
 LIVE=0
 AI=0
 LLM=0
+CLIP=0
 AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
 AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
 if [ -x ".venv-model/bin/python" ]; then
@@ -59,6 +61,7 @@ for a in "$@"; do
     --live) LIVE=1 ;;
     --ai) AI=1; LIVE=1 ;;
     --llm) LLM=1; LIVE=1 ;;
+    --clip) CLIP=1; LIVE=1 ;;
     --*) echo "모르는 옵션: $a" >&2; exit 2 ;;
     *) SCENARIO="$a" ;;
   esac
@@ -96,6 +99,8 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 export PYTHONPATH="$PWD"
+# 컨트롤러·캡처·실험이 같은 토폴로지를 보도록 여기서 정한다
+case "$SCENARIO" in multi_*) export LAB_TOPO=multi ;; *) export LAB_TOPO=single ;; esac
 
 OSKEN_PID=""
 LIVE_PID=""
@@ -132,9 +137,13 @@ if [ "$CONTROLLER" = "remote" ]; then
   rm -f /tmp/run_demo_sdn_inbox.jsonl /tmp/run_demo_sdn_actions.jsonl
   : > /tmp/run_demo_sdn_inbox.jsonl
   : > /tmp/run_demo_sdn_actions.jsonl
+  # 대시보드의 차단 해제 명령. sudo로 돌려도 대시보드를 켠 사용자가 쓸 수 있게 소유자를 돌려준다
+  : > data/sdn/admin.jsonl
+  [ -n "${SUDO_UID:-}" ] && chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" data/sdn/admin.jsonl
   log "[demo] OS-Ken 컨트롤러 시작 (sdn.l2_switch)"
   SDN_INBOX=/tmp/run_demo_sdn_inbox.jsonl \
   SDN_ACTIONS=/tmp/run_demo_sdn_actions.jsonl \
+  SDN_ADMIN_INBOX="$PWD/data/sdn/admin.jsonl" \
     osken-manager sdn.l2_switch >$OSKEN_LOG 2>&1 &
   OSKEN_PID=$!
   sleep 2
@@ -147,6 +156,7 @@ fi
 if [ "$LIVE" -eq 1 ]; then
   # 이전 실험의 mon0이 남아 있으면 live.py가 거기에 붙으므로 먼저 지움
   ovs-vsctl --if-exists del-port s1 mon0 2>/dev/null || true
+  ovs-vsctl --if-exists del-br smon 2>/dev/null || true
   if [ "$LLM" -eq 1 ]; then
     LIVE_ARGS=(--auto --llm)
   else
@@ -155,6 +165,7 @@ if [ "$LIVE" -eq 1 ]; then
   # --actions: 이미 차단된 대상의 반복 경보를 live.py가 억제하도록 컨트롤러 기록 위치를 알려 줌
   [ "$CONTROLLER" = "remote" ] && LIVE_ARGS+=(--inbox /tmp/run_demo_sdn_inbox.jsonl \
     --actions /tmp/run_demo_sdn_actions.jsonl)
+  [ "$CLIP" -eq 1 ] && LIVE_ARGS+=(--clip)
   log "[demo] 실시간 캡처 대기 시작 (capture/live.py, 로그: $LIVE_LOG)"
   LIVE_PY=python3
   if [ "$LLM" -eq 1 ]; then

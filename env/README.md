@@ -24,7 +24,7 @@ wsl --install -d Ubuntu-24.04    # 설치 후 재부팅, 사용자 생성
 이후 Ubuntu 터미널에서 (A, B 공통):
 ```bash
 sudo apt update
-sudo apt install -y git mininet openvswitch-switch python3-scapy python3-pip \
+sudo apt install -y git mininet openvswitch-switch openvswitch-testcontroller python3-scapy python3-pip python3-venv \
   dsniff hping3 nmap tcpdump iperf3 dnsmasq-base dnsutils wget \
   python3-os-ken python3-numpy python3-sklearn python3-joblib python3-matplotlib
 sudo systemctl enable --now openvswitch-switch   # WSL에서 systemd가 없으면: sudo service openvswitch-switch start
@@ -34,6 +34,7 @@ cd ComputerNetwork01          # 팀 저장소는 project/ 폴더 없이 루트�
 sudo python3 env/selfcheck.py                    # 환경 점검 (전부 [OK]여야 함)
 ```
 - Mininet은 Linux 전용입니다. root 권한이 필요합니다(`sudo`).
+- 설치 중 `iperf3`를 데몬으로 자동 시작할지 묻는 화면이 나오면 **No**를 고릅니다(실험이 직접 켭니다).
 - 마지막 줄 패키지: `python3-os-ken`(SDN 차단), `numpy`·`sklearn`·`joblib`(AI 모델),
   `matplotlib`(평가 그래프). 대시보드는 별도 venv를 씁니다(`dashboard/README.md`).
 - `selfcheck.py`가 확인하는 것: 필수 프로그램, scapy, ping, DNS, **DHCP 서버 OFFER**.

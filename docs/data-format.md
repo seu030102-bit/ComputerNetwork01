@@ -38,7 +38,8 @@
 | `dhcp_starve` | DHCP 고갈 | w05 |
 | `port_scan` | 네트워크·포트 스캔 | w04 |
 | `syn_flood` | SYN flood | w04 |
-| `dns_spoof` | DNS 스푸핑 (확장 목표) | w03 |
+| `dns_spoof` | DNS 스푸핑 | w03 |
+| `http_flood` | HTTP GET 플러드 | w04 |
 
 ### 공격자·대상 표기 `endpoint`
 
@@ -114,6 +115,7 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `dst_port_values` | 정수 배열 | 그 창에서 **연결을 시작한(SYN, ACK 없음)** 서로 다른 TCP 목적지 포트 번호. 응답 패킷의 포트는 넣지 않는다(SYN 플러드 피해자의 응답이 스캔으로 보이는 것을 막음). 1초 창을 이어 보는 저속 포트 스캔 규칙에서 창 사이 중복을 제거할 때 쓴다. 이전 버전 기록에는 이 필드가 없을 수 있다. |
 | `top_dst_share` | 실수 0~1 | 가장 많이 보낸 목적지 IP의 패킷 비율 |
 | `dns_resp` | 정수 | 보낸 DNS 응답 (DNS 스푸핑용) |
+| `http_req` | 정수 | 보낸 HTTP 요청 (평문 요청 줄로 시작하는 TCP 조각, HTTP 플러드용). 이전 버전 기록에는 없을 수 있다. |
 | `extra` | 객체 | 모델 전용 특징 (예: Kitsune AfterImage 값) |
 
 **IP-MAC 대응표:** `arp_ip_conflicts`는 P2가 실험 동안 유지하는 대응표를 기준으로 셉니다.

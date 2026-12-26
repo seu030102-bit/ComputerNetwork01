@@ -44,7 +44,7 @@ _DET_COLOR = {"rule": "#4c8bbe", "ai": "#e37c3c", "hybrid": "#6ab187"}
 _ATK_COLOR = {
     "arp_spoof": "#ef5350", "mac_flood": "#ff7043",
     "dhcp_starve": "#ffa726", "dhcp_rogue": "#ffca28",
-    "syn_flood": "#ab47bc", "port_scan": "#42a5f5", "dns_spoof": "#26a69a",
+    "syn_flood": "#ab47bc", "port_scan": "#42a5f5", "dns_spoof": "#26a69a", "http_flood": "#8d6e63",
 }
 
 

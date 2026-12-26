@@ -27,7 +27,7 @@ VERSION = 1
 
 ATTACKS = {
     "normal", "arp_spoof", "mac_flood", "dhcp_rogue",
-    "dhcp_starve", "port_scan", "syn_flood", "dns_spoof",
+    "dhcp_starve", "port_scan", "syn_flood", "dns_spoof", "http_flood",
 }
 
 NUM = (int, float)
@@ -52,7 +52,7 @@ _COUNTS_SEG = [
     "pkts", "bytes", "src_macs", "new_src_macs", "dhcp_discover",
     "dhcp_chaddrs", "dhcp_offer", "dhcp_servers", "arp_rep", "tcp_syn",
 ]
-OPTIONAL_FIELDS = {("feat_host", "dst_port_values")}  # added after earlier run records
+OPTIONAL_FIELDS = {("feat_host", "dst_port_values"), ("feat_host", "http_req")}  # added after earlier run records
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "label": {
@@ -62,7 +62,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "feat_host": {
         "win": int, "host": _ENDPOINT, "top_dst_share": NUM, "extra": dict,
-        "dst_port_values": list,
+        "dst_port_values": list, "http_req": int,
         **{k: int for k in _COUNTS_HOST},
     },
     "feat_seg": {
@@ -102,6 +102,7 @@ def make(rtype: str, ts: float | None = None, **fields: Any) -> dict:
         if rtype == "feat_host":
             fields.setdefault("top_dst_share", 0.0)
             fields.setdefault("dst_port_values", [])
+            fields.setdefault("http_req", 0)
     rec = {"v": VERSION, "type": rtype, "ts": now() if ts is None else ts, **fields}
     errors = validate(rec)
     if errors:
@@ -196,6 +197,7 @@ def validate(rec: Any) -> list[str]:
         if rec.get("win") not in (1, 5):
             errs.append("win: 1 또는 5")
         counts = _COUNTS_HOST if rtype == "feat_host" else _COUNTS_SEG
+        counts = [*counts, "http_req"] if rtype == "feat_host" else counts
         errs += [f"{k}: 음수" for k in counts if isinstance(rec.get(k), int) and rec[k] < 0]
     if rtype == "feat_host" and isinstance(rec.get("top_dst_share"), NUM):
         if not 0 <= rec["top_dst_share"] <= 1:

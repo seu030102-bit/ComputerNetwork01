@@ -30,9 +30,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+if any(x.startswith("multi_") for x in sys.argv[1:]):     # hosts.py를 읽기 전에 정해야 함
+    os.environ.setdefault("LAB_TOPO", "multi")
 
 from common.records import make, write                      # noqa: E402
-from env.hosts import HOSTS, SWITCH, by_name, by_role, one   # noqa: E402
+from env.hosts import (HOSTS, SWITCH, SWITCHES, TOPO, by_name,  # noqa: E402
+                       by_role, one)
 from env.scenarios import Scenario, get                      # noqa: E402
 from env.topo import LanTopo                                 # noqa: E402
 
@@ -42,10 +45,61 @@ DHCP_POOL = ("10.0.0.100", "10.0.0.150")
 
 def _child_env() -> str:
     """호스트 안에서 공격·트래픽 스크립트를 실행할 때 붙이는 환경변수."""
-    return f"PYTHONPATH={ROOT} LAB_OK=1 "
+    # exec: 종료 신호가 셸이 아니라 프로그램에 바로 가게 한다
+    return f"exec env PYTHONPATH={ROOT} LAB_OK=1 LAB_TOPO={TOPO} "
 
 
 MON_PORT = "mon0"  # 캡처 전용 OVS 내부 포트 (호스트와 연결 안 됨)
+MON_BRIDGE = "smon"  # 스위치가 여러 대일 때 미러를 한곳에 모으는 캡처 전용 브리지
+
+
+def _capture_steps() -> list[str]:
+    """캡처 설정 명령. 스위치가 여러 대면 각 스위치의 '호스트 포트로 들어온' 패킷만 미러링한다.
+
+    그래야 스위치 사이를 지나는 패킷이 두 번 세어지지 않는다(입구 스위치에서 딱 한 번).
+    """
+    if TOPO == "single":
+        return [
+            f"ovs-vsctl add-port {SWITCH} {MON_PORT} "
+            f"-- set interface {MON_PORT} type=internal",
+            f"ip link set {MON_PORT} up",
+            f"ovs-vsctl -- --id=@p get port {MON_PORT} "
+            f"-- --id=@m create mirror name=m0 select-all=true output-port=@p "
+            f"-- set bridge {SWITCH} mirrors=@m",
+        ]
+    steps = [f"ovs-vsctl add-br {MON_BRIDGE} -- set-fail-mode {MON_BRIDGE} secure"]
+    mirrors = []
+    for sw in SWITCHES:
+        steps += [
+            f"ip link add mon-{sw} type veth peer name col-{sw}",
+            f"sysctl -qw net.ipv6.conf.mon-{sw}.disable_ipv6=1 net.ipv6.conf.col-{sw}.disable_ipv6=1",
+            f"ip link set mon-{sw} up && ip link set col-{sw} up",
+            f"ovs-vsctl add-port {MON_BRIDGE} col-{sw}",
+            f"ovs-vsctl add-port {sw} mon-{sw}",
+        ]
+        ports = [h.port for h in HOSTS if h.sw == sw]
+        gets = " ".join(f"-- --id=@h{p} get port {sw}-eth{p}" for p in ports)
+        mirrors.append(
+            f"ovs-vsctl -- --id=@o get port mon-{sw} {gets} "
+            f"-- --id=@m create mirror name=m-{sw} output-port=@o "
+            f"select-src-port={','.join(f'@h{p}' for p in ports)} "
+            f"-- set bridge {sw} mirrors=@m")
+    return steps + mirrors + [
+        # mon0은 마지막에: live.py가 이 포트가 생기는 것을 보고 붙는다
+        f"ovs-vsctl add-port {MON_BRIDGE} {MON_PORT} "
+        f"-- set interface {MON_PORT} type=internal ofport_request=100",
+        f"ip link set {MON_PORT} up",
+        f"ovs-ofctl add-flow {MON_BRIDGE} priority=10,in_port=100,actions=drop",
+        f"ovs-ofctl add-flow {MON_BRIDGE} priority=1,actions=output:100",
+    ]
+
+
+def _clear_multi_capture() -> None:
+    import subprocess
+    cmds = [f"ovs-vsctl --if-exists del-br {MON_BRIDGE}"]
+    cmds += [f"ip link del mon-{sw}" for sw in ("s1", "s2", "s3")]
+    for c in cmds:
+        subprocess.run(c, shell=True, capture_output=True)
 
 
 def start_capture(net, pcap_path: Path):
@@ -56,14 +110,7 @@ def start_capture(net, pcap_path: Path):
     """
     import subprocess
     log = pcap_path.with_suffix(".log")
-    steps = [
-        f"ovs-vsctl add-port {SWITCH} {MON_PORT} "
-        f"-- set interface {MON_PORT} type=internal",
-        f"ip link set {MON_PORT} up",
-        f"ovs-vsctl -- --id=@p get port {MON_PORT} "
-        f"-- --id=@m create mirror name=m0 select-all=true output-port=@p "
-        f"-- set bridge {SWITCH} mirrors=@m",
-    ]
+    steps = _capture_steps()
     with open(log, "w") as lf:
         for cmd in steps:
             r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
@@ -89,6 +136,11 @@ def stop_capture(proc) -> None:
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+    if TOPO != "single":
+        for sw in SWITCHES:
+            subprocess.run(f"ovs-vsctl clear bridge {sw} mirrors", shell=True, capture_output=True)
+        _clear_multi_capture()
+        return
     subprocess.run(f"ovs-vsctl clear bridge {SWITCH} mirrors", shell=True,
                    capture_output=True)
     subprocess.run(f"ovs-vsctl --if-exists del-port {SWITCH} {MON_PORT}", shell=True,
@@ -136,25 +188,71 @@ def client_seed(seed: int, index: int) -> int:
 
 
 def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float,
-               seed: int | None = None, event_start: float | None = None) -> None:
+               seed: int | None = None, event_start: float | None = None,
+               postcheck: str | None = None) -> None:
     import json
     hosts = [{"name": h.name, "role": h.role, "mac": h.mac, "ip": h.ip,
-              "sw": SWITCH, "port": h.port} for h in HOSTS]
+              "sw": h.sw, "port": h.port} for h in HOSTS]
     meta = {
         "v": 1,
         "run_id": run_dir.name,
         "scenario": scn.name,
         "start_ts": start_ts,
         "end_ts": end_ts,
-        "topology": f"single switch {SWITCH}, {len(HOSTS)} hosts",
+        "topology": (f"single switch {SWITCH}, {len(HOSTS)} hosts" if TOPO == "single"
+                     else f"{len(SWITCHES)} switches {'+'.join(SWITCHES)}, {len(HOSTS)} hosts"),
         "hosts": hosts,
         "dhcp_servers": [h.mac for h in by_role("dhcp_server")],
         "notes": f"attack={scn.attack}, evasive={scn.evasive}"
                  + (f", seed={seed}" if seed is not None else "")
-                 + (f", event_start={event_start:.3f}" if event_start is not None else ""),
+                 + (f", event_start={event_start:.3f}" if event_start is not None else "")
+                 + (f", postcheck={postcheck}" if postcheck else ""),
     }
     (run_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_attacks(net, attacks) -> list[tuple[float, float]]:
+    """공격들을 동시에 시작하고 각각의 (시작, 끝) 시각을 돌려준다."""
+    import threading
+    spans: list = [None] * len(attacks)
+
+    def one_attack(i: int, s: Scenario) -> None:
+        cmd = (f"{_child_env()}python3 -m {s.module} --iface {s.attacker}-eth0 "
+               f"--duration {s.attack_dur} " + " ".join(s.args))
+        t0 = time.time()
+        proc = net.get(s.attacker).popen(cmd, shell=True)
+        _out, err = proc.communicate()
+        spans[i] = (t0, time.time())
+        if proc.returncode != 0:
+            print(f"[run] 공격 스크립트 종료코드 {proc.returncode} ({s.attacker} {s.attack})")
+            if err:
+                print(err.decode(errors="replace")[:500])
+
+    threads = [threading.Thread(target=one_attack, args=(i, s)) for i, s in enumerate(attacks)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return spans
+
+
+# 공격 뒤에도 통신이 돼야 하는 정상 호스트 쌍 (스위치 안, 스위치 사이 모두)
+INNOCENT_PAIRS = (("h1", "gw"), ("h2", "gw"), ("h3", "gw"), ("h2", "h3"), ("h1", "h2"))
+
+
+def check_innocent(net) -> str:
+    """차단이 정상 호스트나 스위치 간 연결을 끊지 않았는지 ping으로 확인. '성공/전체'."""
+    ok = 0
+    for a, b in INNOCENT_PAIRS:
+        p = net.get(a).popen(f"ping -c 3 -i 0.3 -W 1 {by_name(b).ip}", shell=True)
+        p.communicate()
+        good = p.returncode == 0
+        ok += good
+        if not good:
+            print(f"[run] 정상 통신 실패: {a} → {b}")
+    print(f"[run] 정상 통신 확인 {ok}/{len(INNOCENT_PAIRS)}")
+    return f"{ok}/{len(INNOCENT_PAIRS)}"
 
 
 def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None:
@@ -165,6 +263,8 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
     from mininet.clean import cleanup
 
     cleanup()  # 이전 잔여물 정리
+    if TOPO != "single":
+        _clear_multi_capture()
     if CONTROLLER == "remote":
         # OS-Ken(osken-manager)이 127.0.0.1:6653에서 대기 중이어야 함.
         # OS-Ken 예제 앱은 OpenFlow 1.3을 쓰므로 스위치도 OF1.3으로 맞춤.
@@ -202,39 +302,33 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
         time.sleep(scn.warmup)
 
         # 공격 실행
-        attacker = net.get(scn.attacker)
-        iface = f"{scn.attacker}-eth0"
-        cmd = (f"{_child_env()}python3 -m {scn.module} --iface {iface} "
-               f"--duration {scn.attack_dur} " + " ".join(scn.args))
+        attacks = (scn, *scn.also)
         what = f"공격 시작: {scn.attack}" if scn.attack != "normal" else f"정상 대조 시작: {scn.name}"
         print(f"[run] {what} ({scn.attack_dur}초)")
         attack_start = time.time()
-        aproc = attacker.popen(cmd, shell=True)
-        aout, aerr = aproc.communicate()
-        attack_end = time.time()
-        if aproc.returncode != 0:
-            print(f"[run] 공격 스크립트 종료코드 {aproc.returncode}")
-            if aerr:
-                print(aerr.decode(errors="replace")[:500])
+        spans = _run_attacks(net, attacks)
 
-        # label 기록
-        atk = by_name(scn.attacker)
-        tgt = by_name(scn.target) if scn.target else None
+        # label 기록 (동시 공격이면 공격자마다 한 줄)
         with open(run_dir / "labels.jsonl", "w", encoding="utf-8") as fh:
             # 정상 대조(dhcp_join_*)는 공격이 없으므로 label을 비워 둔다.
             # 사건 시각은 meta.json notes의 event_start 로 남긴다.
-            if scn.attack != "normal":
-                write(fh, make("label", ts=attack_end, attack_id="a01", attack=scn.attack,
-                               start_ts=attack_start, end_ts=attack_end,
-                               attacker=atk.endpoint(),
+            for n, (one_atk, (t_start, t_end)) in enumerate(zip(attacks, spans), 1):
+                if one_atk.attack == "normal":
+                    continue
+                tgt = by_name(one_atk.target) if one_atk.target else None
+                write(fh, make("label", ts=t_end, attack_id=f"a{n:02d}", attack=one_atk.attack,
+                               start_ts=t_start, end_ts=t_end,
+                               attacker=by_name(one_atk.attacker).endpoint(),
                                target=tgt.endpoint() if tgt else None,
-                               evasive=scn.evasive, params=scn.params))
+                               evasive=one_atk.evasive, params=one_atk.params))
 
+        postcheck = check_innocent(net) if TOPO != "single" else None
         print(f"[run] 쿨다운 {scn.cooldown}초")
         time.sleep(scn.cooldown)
         run_end = time.time()
         write_meta(run_dir, scn, run_start, run_end, seed,
-                   event_start=attack_start if scn.attack == "normal" else None)
+                   event_start=attack_start if scn.attack == "normal" else None,
+                   postcheck=postcheck)
     finally:
         stop_capture(cap)
         for p in procs:
@@ -262,6 +356,8 @@ def main() -> None:
     seed = a.seed if a.seed is not None else new_seed()
 
     scn = get(a.scenario)
+    if scn.topo != TOPO:
+        sys.exit(f"{scn.name}은 LAB_TOPO={scn.topo} 에서만 실행합니다 (지금 {TOPO})")
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S-") + scn.name
     run_dir = Path(a.outdir) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)

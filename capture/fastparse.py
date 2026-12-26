@@ -20,6 +20,7 @@ _DHCP_KIND = {1: "discover", 2: "offer", 3: "request", 5: "ack"}
 _MAGIC = b"\x63\x82\x53\x63"
 _BOOTP_PORTS = {(67, 68), (68, 67), (67, 67)}
 _DNS_PORTS = (53, 5353)
+_HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ")
 
 
 def _mac(b: bytes) -> str:
@@ -35,7 +36,7 @@ class Pkt:
     __slots__ = ("ts", "size", "smac", "dmac", "etype",
                  "arp_op", "arp_psrc", "arp_pdst", "arp_hwsrc",
                  "ip_src", "ip_dst", "tcp_dport", "tcp_flags", "udp_dport",
-                 "dns_qr", "icmp_type", "dhcp_kind", "bootp", "yiaddr", "chaddr")
+                 "dns_qr", "http_req", "icmp_type", "dhcp_kind", "bootp", "yiaddr", "chaddr")
 
     def __init__(self):
         for f in self.__slots__:
@@ -88,6 +89,10 @@ def parse(ts: float, data: bytes) -> Pkt | None:
         if end >= l4 + 14:
             p.tcp_dport = (data[l4 + 2] << 8) | data[l4 + 3]
             p.tcp_flags = data[l4 + 13]
+            pl = l4 + (data[l4 + 12] >> 4) * 4
+            # 요청 줄로 시작하는 TCP 조각 = HTTP 요청 1개 (포트와 무관, 평문 HTTP만)
+            if end > pl and data[pl:min(end, pl + 8)].startswith(_HTTP_METHODS):
+                p.http_req = True
     elif proto == 17:
         if end >= l4 + 8:
             sport = (data[l4] << 8) | data[l4 + 1]

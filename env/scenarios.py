@@ -27,6 +27,8 @@ class Scenario:
     warmup: float = 10.0             # 공격 전 정상 트래픽만 흐르는 시간(초)
     attack_dur: float = 30.0         # 공격 지속 시간(초)
     cooldown: float = 5.0            # 공격 후 정상 트래픽 시간(초)
+    topo: str = "single"             # env.hosts.TOPO와 같아야 실행됨
+    also: tuple = ()                 # 동시에 시작할 다른 공격 (Scenario)
 
     @property
     def duration(self) -> float:
@@ -243,6 +245,30 @@ _variant("mixed_syn_flood", "mixed_syn_flood_h2",
          set_args={"--target-ip": "10.0.0.2", "--seed": 11}, target="h2")
 
 
+# ── 웹 공격(제안서의 DNS·HTTP). AI 학습 데이터에는 없으므로 CORE·VARIANTS와 따로 둔다 ──
+def _web(name: str, attack: str, target: str, args: list[str], dur: float,
+         params: dict, evasive: bool = False) -> None:
+    SCENARIOS[name] = Scenario(name=name, attack=attack, attacker="h4", target=target,
+                               module=f"env.attacks.{attack}", args=args, attack_dur=dur,
+                               params=params, evasive=evasive)
+    WEB.append(name)
+
+
+WEB: list[str] = []
+_DNS = ["--victim-ip", "10.0.0.1", "--rate"]
+_HTTP = ["--target-ip", GATEWAY_IP, "--target-port", "8000", "--rate"]
+_web("dns_spoof", "dns_spoof", "h1", _DNS + ["10"], 30.0,
+     {"tool": "scapy", "rate_pps": 10, "spoofed_ip": GATEWAY_IP, "mode": "blind"})
+_web("dns_spoof_slow", "dns_spoof", "h1", _DNS + ["0.2"], 60.0,
+     {"tool": "scapy", "rate_pps": 0.2, "spoofed_ip": GATEWAY_IP, "mode": "blind",
+      "evasion": "low-rate"}, evasive=True)
+_web("http_flood", "http_flood", "gw", _HTTP + ["50"], 20.0,
+     {"tool": "socket", "rate_rps": 50, "target_port": 8000})
+_web("http_flood_slow", "http_flood", "gw", _HTTP + ["4"], 60.0,
+     {"tool": "socket", "rate_rps": 4, "target_port": 8000, "evasion": "low-rate"},
+     evasive=True)
+
+
 def get(name: str) -> Scenario:
     if name not in SCENARIOS:
         raise KeyError(f"없는 시나리오: {name}. 가능: {sorted(SCENARIOS)}")
@@ -256,3 +282,28 @@ for _n_dev in DHCP_JOIN:
         name=f"dhcp_join_{_n_dev}", attack="normal", attacker="h2", target="dhcp",
         module="env.traffic.dhcp_join", args=["--devices", str(_n_dev)], attack_dur=30.0,
         params={"devices": _n_dev, "purpose": "false_positive_check"})
+
+# ── 스위치 3대, 공격자 최대 2명 동시 (LAB_TOPO=multi) ────────────────────────
+MULTI: list[str] = []
+
+
+def _multi(name: str, first: str, second: str | None = None,
+           second_target: str | None = None, second_args: dict | None = None) -> None:
+    """first는 h4(s2), second는 h5(s3)가 같은 시각에 시작한다. 공격 설정은 기본 시나리오 그대로."""
+    also = ()
+    if second:
+        b = SCENARIOS[second]
+        args = list(b.args)
+        for flag, val in (second_args or {}).items():
+            args[args.index(flag) + 1] = val
+        also = (replace(b, attacker="h5", target=second_target or b.target, args=args),)
+    SCENARIOS[name] = replace(SCENARIOS[first], name=name, topo="multi", also=also, cooldown=10.0)
+    MULTI.append(name)
+
+
+_multi("multi_arp_spoof", "arp_spoof")
+_multi("multi_two_arp", "arp_spoof", "arp_spoof", "h3", {"--victim-ip": "10.0.0.3"})
+_multi("multi_two_flood", "mac_flood", "mac_flood")
+_multi("multi_syn_dhcp", "syn_flood", "dhcp_starve")
+_multi("multi_dns_http", "dns_spoof", "http_flood")
+_multi("multi_dhcp_join_6", "dhcp_join_6")      # 정상 대조: 막으면 오탐

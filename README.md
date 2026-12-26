@@ -23,15 +23,16 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | 항목 | 상태 |
 |---|---|
 | 공격 재현 | ARP 스푸핑, MAC 플러딩, 가짜 DHCP 서버, DHCP 고갈, 포트 스캔, SYN flood와 느린·섞인 회피 변형을 Mininet에서 구현해 13주차까지 146회 실험 |
-| DNS 스푸핑, HTTP 공격 | **구현하지 않음** (공격 스크립트 없음). 향후 과제 |
+| DNS 스푸핑, HTTP 공격 | 위조 DNS 응답과 HTTP 플러드, 각각의 느린 변형을 규칙으로 탐지해 20/20 차단. AI는 이 공격을 학습하지 않음 (`eval/results/w15/ext_scenes_20261226.md`) |
+| 여러 스위치, 동시 공격 | 스위치 3대에서 공격자 2명까지 25/25 차단, 정상 통신 유지 (`env/rehearsal.py --set multi`) |
 | AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀 (`model/README.md`) |
 | 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 4.1절 |
 | 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |
-| 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 트래픽 그래프, 차단 해제 버튼, pcap 내려받기는 없음 |
+| 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 도는 중인 실험을 실시간으로 보여 주고, 차단 해제 버튼과 경보 패킷 내려받기(`--clip`)가 있음 |
 | 최종 코드 재측정 (12/26) | 팀 PC에서 59개 장면 모두 통과: 기본·느린 공격 40/40, 후속 10/10, 정상 기기 동시 접속 9/9 (`eval/results/w15/live_repeat_20261226_stats.md`) |
 | 라이브 반복 | 기본·저속·대체 공격자(h5) 장면 각 5회 차단, 일반 정상 트래픽 약 59분(6회) 규칙 경보 0건 (`eval/results/w15/live_repeat_appendix.md`) |
 | 정상 기기 동시 접속 | 한 포트에 새 기기 10대까지 동시에 DHCP로 접속해도 막지 않음. 12월 24일 코드는 6대부터 막았음 (`eval/results/w15/dhcp_join.md`) |
-| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 7종을 1회씩 시험해 2종을 직접 탐지했다. 느리고 실패가 잦아 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_gemini_20261226.md`) |
+| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 9종을 시험해 유효한 25회 중 13회를 LLM이 먼저 맞게 탐지했다. 나머지는 규칙이 먼저 잡거나 LLM이 틀렸다. 느리고 호출 한도가 있어 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_live_20261227.md`) |
 
 시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은
 `sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`입니다 (먼저 `bash model/build_demo_model.sh`).
@@ -46,7 +47,8 @@ LLM 실시간 모드는 키가 있을 때 `sudo -E ./run_demo.sh arp_spoof_unblo
 | 가짜 DHCP 서버 / DHCP 고갈 | L3 | w05 |
 | 네트워크·포트 스캔 | L3/L4 | w04 |
 | SYN flood | L4 | w04 |
-| DNS 스푸핑 (확장 목표) | L7 | w03 |
+| DNS 스푸핑 | L7 | w03 |
+| HTTP 플러드 | L7 | w03 |
 
 ## 시스템 구조
 

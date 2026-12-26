@@ -118,7 +118,7 @@ class TestGeminiCall(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=err) as mk:
                 r = c.call("p", max_tokens=20, purpose="test")
             self.assertFalse(r["ok"])
-            self.assertEqual(r["error_type"], "_GeminiHttpError")
+            self.assertEqual(r["error_type"], "GeminiHttp401")
             self.assertEqual(mk.call_count, 1)
 
 

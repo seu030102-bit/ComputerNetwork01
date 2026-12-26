@@ -52,6 +52,7 @@ HOST_FIELDS = {
     "port_scan": ("pkts", "tcp_syn", "dst_ips", "dst_ports", "tcp_rst_in", "icmp_unreach_in", "tcp_synack_in"),
     "syn_flood": ("pkts", "bytes", "tcp_syn", "tcp_synack_in", "dst_ips", "top_dst_share"),
     "dns_spoof": ("pkts", "dns_resp", "dst_ips"),
+    "http_flood": ("pkts", "bytes", "http_req", "tcp_syn", "tcp_synack_in", "top_dst_share"),
 }
 SEG_FIELDS = {
     "mac_flood": ("pkts", "src_macs", "new_src_macs"),

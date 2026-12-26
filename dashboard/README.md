@@ -18,7 +18,7 @@ Streamlit은 시스템 numpy와 충돌해서 **전용 venv**에 설치합니다(
 ```bash
 python3 -m venv ~/.venvs/dash
 ~/.venvs/dash/bin/pip install streamlit requests
-~/.venvs/dash/bin/streamlit run dashboard/app.py
+~/.venvs/dash/bin/streamlit run dashboard/app.py --server.address localhost
 # 브라우저에서 http://localhost:8501
 ```
 
@@ -45,14 +45,25 @@ python3 dashboard/notify.py data/runs/<run_id> --send
 | `ACTION_FILE` | `"actions.jsonl"` 상수 |
 | `action_rows(run_dir)` | SDN 차단 기록 → 표 행 |
 | `file_sizes(run_dir)` | 경보·행동 파일 크기 → 갱신 감지용 |
-| `is_live(run_dir, threshold=60)` | 최근 N초 내 파일 변경 여부 → 실험 진행 중 판단 |
+| `is_live(run_dir, threshold=60)` | 최근 N초 내 경보·행동 파일 변경 여부 |
+| `is_running(run_dir)` | 실험이 지금 도는 중인지 (`meta.json`은 끝날 때 생김) |
+| `load_actions(run_dir)` | 차단 기록. 도는 중이면 컨트롤러가 쓰는 파일에서 바로 읽음 |
+| `blocked_now(actions, now)` / `request_unblock(mac, port)` | 지금 막힌 대상 / 해제 요청 |
+| `clip_rows(run_dir)` / `traffic_rows(run_dir)` | 경보 앞뒤 패킷 파일 / 초당 패킷 수 |
+
+## 차단 해제와 패킷 내려받기
+
+- **차단 해제:** 도는 중인 실험의 "지금 차단 중"에서 버튼을 누르면 `data/sdn/admin.jsonl`에 해제 명령을 쓰고, 컨트롤러가
+  0.2초 안에 읽어 규칙을 지운다. 이 파일로는 해제만 할 수 있다. 공격이 계속되면 다시 막힌다.
+- **패킷 내려받기:** `run_demo.sh ... --live --clip`으로 실행하면 경보마다 앞뒤 5초 패킷을 저장하고, 대시보드에서 받을 수 있다.
+- 대시보드에는 로그인 기능이 없다. 실험 PC 안에서만 켠다(`--server.address localhost`).
 
 ## 자동 갱신 동작
 
 - 사이드바 **"실시간 자동 갱신"** 체크박스 (기본 ON)
 - 갱신 주기 슬라이더: 2~30초 (기본 5초)
 - 경보·행동 파일 크기를 세션 상태에 보관해 변화 감지 → `🔄 갱신됨` 뱃지
-- 라이브 실험(`is_live`) 감지 시 → `🔴 LIVE` 뱃지, 목록에서 자동 선택
+- 도는 중인 실험(`is_running`) 감지 시 → `🔴 LIVE` 뱃지, 목록에서 자동 선택
 - `actions.jsonl` (SDN 차단 결과) 별도 테이블로 표시
 
 ## 검증 상태 (2026-11-24)
