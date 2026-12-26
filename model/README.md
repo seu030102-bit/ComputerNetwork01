@@ -6,8 +6,9 @@
 
 ## 사용
 
-**환경: 팀 표준(`env/README.md`의 apt 패키지, 시스템 `python3`)으로 실행하세요.** 이 문서의 숫자는
-모두 Ubuntu 26.04 apt 패키지(scikit-learn 1.7.2, numpy 2.3.5, Python 3.14)로 만든 값입니다.
+**환경: 팀 표준(scikit-learn 1.7.2, numpy 2.3.5)으로 실행하세요.** 이 문서의 숫자는
+Ubuntu 26.04의 Python 3.14 환경으로 만든 값입니다. Ubuntu 24.04 등에서 apt scikit-learn이
+1.7.2가 아니면 아래 가상환경으로 모델을 만드세요. 시스템 패키지를 덮어쓰지 않습니다.
 랜덤포레스트는 시드를 고정해도 scikit-learn·numpy 버전이 다르면 다른 나무가 만들어져서, 탐지 결론은
 같아도 오탐 수나 Kitsune 결과가 달라집니다(2026-12-10 확인: pip 최신판 1.9.1에서는 13주차 A 조건 틀린
 경보 72개, 팀 표준에서는 36개).
@@ -17,6 +18,11 @@ shap만 더합니다(scikit-learn·numpy 버전은 바뀌지 않음). shap이 �
 대신 나오고, 탐지 결과는 같습니다.
 
 ```bash
+python3 -m venv .venv-model
+.venv-model/bin/python -m pip install -r model/requirements-demo.txt
+PYTHON=.venv-model/bin/python bash model/build_demo_model.sh
+
+# 선택: SHAP 경보 근거를 추가할 때만 설치
 python3 -m venv --system-site-packages ~/.venvs/shap && ~/.venvs/shap/bin/pip install shap   # 선택
 tar xzf datasets/w11_lab.tar.gz                        # 11주차 실험망 데이터 → data/runs/
 tar xzf datasets/w13_lab.tar.gz                        # 13주차 반복 데이터 → data/w13_runs/
@@ -75,7 +81,7 @@ python3 model/tune.py --runs-dir data/w13_runs --evasive-train --tag w14_seen \
 python3 model/infer.py data/w13_runs/<run_id> --model model/rf_w14_seen.joblib --thresholds model/thresholds.json
 python3 eval/hybrid.py data/w13_runs/<run_id> --mode or                # P5: 규칙 + AI → 혼합
 # 실시간
-sudo PYTHONPATH=$PWD python3 model/live_infer.py --auto --model model/rf_w14_seen.joblib \
+sudo PYTHONPATH=$PWD .venv-model/bin/python model/live_infer.py --auto --model model/rf_w14_seen.joblib \
     --thresholds model/thresholds.json
 ```
 

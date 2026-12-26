@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.records import (  # noqa: E402
-    ATTACKS, SCHEMAS, endpoint, make, read, validate, write,
+    ATTACKS, OPTIONAL_FIELDS, SCHEMAS, endpoint, make, read, validate, write,
 )
 
 SAMPLE = ROOT / "docs" / "examples" / "run-sample"
@@ -110,8 +110,16 @@ class TestInvalidRecords(unittest.TestCase):
     def test_missing_field(self):
         for rtype, rec in ((t, good(t)) for t in SCHEMAS):
             for field in SCHEMAS[rtype]:
+                if (rtype, field) in OPTIONAL_FIELDS:
+                    continue
                 with self.subTest(rtype=rtype, field=field):
                     self.assertRejected(rec, **{field: ...})
+
+    def test_legacy_feature_without_optional_port_values_is_accepted(self):
+        rec = good("feat_host")
+        rec.pop("dst_port_values")
+        self.assertEqual(validate(rec), [])
+        self.assertEqual(make("feat_host", ts=T, win=1, host=H4)["dst_port_values"], [])
 
     def test_unknown_top_level_field_rejected(self):
         # 오타(arp_reps)가 조용히 0으로 바뀌는 사고를 막음

@@ -13,7 +13,9 @@ sudo python3 env/selfcheck.py                 # 전부 [OK]
 python3 -m unittest discover -s tests         # 전부 OK
 sudo python3 env/rehearsal.py                 # 발표용 장면 전부 "통과"
 sudo python3 env/rehearsal.py --repeat 3      # 촬영 전날: 흔들리는 장면 찾기
-bash model/build_demo_model.sh                # AI 장면용 모델 만들기 (처음 한 번, 약 10초)
+python3 -m venv .venv-model
+.venv-model/bin/python -m pip install -r model/requirements-demo.txt
+PYTHON=.venv-model/bin/python bash model/build_demo_model.sh  # AI 장면용 모델
 sudo python3 env/rehearsal.py --set ai --repeat 3   # AI 장면 3회 (장면당 약 1분 30초)
 ```
 

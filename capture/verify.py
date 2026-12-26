@@ -188,7 +188,8 @@ def verify_run(run_dir: Path) -> RunResult:
     res = RunResult(meta.get("run_id", run_dir.name), meta.get("scenario", "?"), attack)
     res.duration = float(meta.get("end_ts", 0) - meta.get("start_ts", 0))
     known = known_macs(meta)
-    attackers = {h["mac"] for h in meta.get("hosts", []) if h.get("role") == "attacker"}
+    attackers = {h["mac"] for h in meta.get("hosts", [])
+                 if h.get("role") in ("attacker", "attacker_alt")}
 
     try:
         labels = load_labels(run_dir)

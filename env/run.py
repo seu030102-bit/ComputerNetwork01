@@ -108,8 +108,9 @@ def configure_network(net, procs: list) -> None:
         f"dnsmasq --no-daemon --listen-address={one('gateway').ip} "
         f"--no-resolv --bind-interfaces --address=/lab.test/{one('gateway').ip}",
         shell=True))
-    for h in by_role("client") + by_role("attacker"):
-        net.get(h.name).cmd(f"ip route add default via {one('gateway').ip} || true")
+    for role in ("client", "attacker", "attacker_alt"):
+        for h in by_role(role):
+            net.get(h.name).cmd(f"ip route add default via {one('gateway').ip} || true")
 
     # 진짜 DHCP 서버: dhcp 호스트에서 dnsmasq(DHCP 전용, DNS 끔)를 띄움.
     # 풀(.100~.150)은 호스트 고정 IP(.1~.4, .253, .254)와 겹치지 않습니다.

@@ -17,10 +17,12 @@ from common.records import endpoint, make, write  # noqa: E402
 T = 1763357400.0
 ATK = endpoint("00:00:00:00:00:04", "10.0.0.4", "s1", 4)
 H1 = endpoint("00:00:00:00:00:01", "10.0.0.1", "s1", 1)
+H5 = endpoint("00:00:00:00:00:05", "10.0.0.5", "s1", 7)
 FAKE = endpoint("02:aa:bb:cc:dd:01", None, None, None)
 HOSTS = [
     {"name": "h1", "role": "client", "mac": H1["mac"], "ip": "10.0.0.1", "sw": "s1", "port": 1},
     {"name": "h4", "role": "attacker", "mac": ATK["mac"], "ip": "10.0.0.4", "sw": "s1", "port": 4},
+    {"name": "h5", "role": "attacker_alt", "mac": H5["mac"], "ip": "10.0.0.5", "sw": "s1", "port": 7},
     {"name": "dhcp", "role": "dhcp_server", "mac": "00:00:00:00:00:fd", "ip": "10.0.0.253",
      "sw": "s1", "port": 6},
 ]
@@ -218,6 +220,13 @@ class TestVerify(Base):
         r = verify.verify_run(self.good_arp())
         self.assertEqual(r.status, "통과", r.fails + r.warns)
         self.assertAlmostEqual(r.attack_sec, 10.0)
+
+    def test_alternate_attacker_role_passes(self):
+        feats = [host(H5, T + 11 + i, arp_rep=2, arp_ip_claims=1, arp_ip_conflicts=1)
+                 for i in range(9)]
+        d = RunDir(self.tmp, "r-h5", "arp_spoof_h5", "arp_spoof",
+                   [lab(attacker=H5)], feats).path
+        self.assertEqual(verify.verify_run(d).status, "통과")
 
     def test_no_trace_fails(self):
         d = RunDir(self.tmp, "r", "arp_spoof", "arp_spoof", [lab()], [host(H1, T + 15)]).path

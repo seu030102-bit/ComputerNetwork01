@@ -104,6 +104,19 @@ sudo python3 capture/collect.py --repeat 10 --normal-min 60 \
   --outdir data/w13_runs                          # 실험 146개, 약 4시간
 ```
 
+규칙 오탐을 확인하는 별도 정상 대조는 기본 5회 × 10분 동안 공격 없이 수집한다. 저장된 특징에 규칙 탐지를 적용하고, 경보가 하나라도 있으면 스크립트가 실패로 끝난다. `--repeat N`과 `--minutes N`으로 횟수와 회당 시간을 바꿀 수 있다.
+
+```bash
+bash eval/run_normal_baseline.sh
+bash eval/run_normal_baseline.sh --repeat 5 --minutes 10 --dry-run
+python3 -m venv .venv-model
+.venv-model/bin/python -m pip install -r model/requirements-demo.txt
+PYTHON=.venv-model/bin/python bash model/build_demo_model.sh
+sudo python3 env/rehearsal.py --set slow --repeat 5
+sudo python3 env/rehearsal.py --set followup --repeat 5
+sudo python3 env/rehearsal.py --set alternate
+```
+
 정상 트래픽 시드는 실행마다 새로 뽑아 `meta.json`의 `notes`에 `seed=N`으로 남깁니다.
 같은 트래픽 선택을 다시 만들려면 `sudo python3 env/run.py <시나리오> --seed N`
 (패킷 시각까지 같아지지는 않습니다).
@@ -111,14 +124,14 @@ sudo python3 capture/collect.py --repeat 10 --normal-min 60 \
 - `run_demo.sh`는 `model/rf.joblib`·`eval/report.py`가 있으면 자동으로 쓰고, 없으면 건너뜁니다
   (P3/P5 모듈이 아직 머지되지 않아도 그대로 동작).
 - `integration_test.sh`는 파이프라인이 오류 없이 끝까지 돌고 기록 형식이 맞는지만 봅니다.
-  회피 시나리오가 탐지되지 않는 것은 실패가 아닙니다(13주차 규칙 vs AI 비교의 연구 대상).
+  `env/rehearsal.py --set slow --repeat 5`는 느린 공격 다섯 종류의 규칙 판정과 DHCP 저속 공격 AI 대조를 반복 기록합니다. `--set followup --repeat 5`는 DHCP AI와 저속 SYN 두 장면만 다시 시험합니다. `--set alternate`는 추가 공격자 h5를 씁니다.
 
 ## 구성 파일
 
 | 파일 | 내용 |
 |---|---|
 | `hosts.py` | **호스트 정의(단일 기준).** MAC·IP·포트를 여기만 고치면 토폴로지와 meta.json에 함께 반영됨 |
-| `topo.py` | Mininet 토폴로지(스위치 1대 + 호스트 6대) |
+| `topo.py` | Mininet 토폴로지(스위치 1대 + 호스트 7대, 공격자 h4/h5) |
 | `scenarios.py` | 시나리오 정의(공격자, 대상, 속도, 회피 여부 → label에 반영) |
 | `run.py` | 실험 실행기: 망 구성(DNS·DHCP 서버 포함) → meta.json → 캡처 → 정상 트래픽 → 공격 → labels.jsonl |
 | `selfcheck.py` | 환경 점검(프로그램, ping, DNS, DHCP). 새로 세팅한 뒤 한 번 실행 |
@@ -200,13 +213,13 @@ sudo python3 capture/collect.py --repeat 10 --normal-min 60 \
 
 | 공격 | 변형 |
 |---|---|
-| arp_spoof | `_mid`, `_fast`, `_gratuitous`, `_broadcast`(피해자 없음), `_h2`, `_h3`, `arp_spoof_slow_h2` |
+| arp_spoof | `_mid`, `_fast`, `_gratuitous`, `_broadcast`(피해자 없음), `_h2`, `_h3`, `_h5`(대체 공격자), `arp_spoof_slow_h2` |
 | mac_flood | `_slow`(회피), `_mid`, `_fast` |
-| dhcp_starve | `_slow`(회피), `_mid`, `_fast` |
+| dhcp_starve | `_slow`(회피), `_mid`, `_fast`, `_h5`(대체 공격자) |
 | dhcp_rogue | `_slow`(OFFER 간격 10초, 회피), `_fast`(1초) |
 | port_scan | `_narrow`(1-100), `_wide`(1-5000), `_h2`, `_h3`, `port_scan_slow_h2` |
 | syn_flood | `_mid`, `_fast`, `_h2`, `_ssh`(22번 포트), `syn_flood_slow_h2` |
 | 섞은 공격 | `mixed_attack_h2`, `mixed_attack_seed2`, `mixed_arp_spoof_h2`, `mixed_syn_flood_h2` |
 
-공격자는 항상 h4입니다(hosts.py의 `attacker` 역할이 정답이므로 바꾸려면 hosts.py와 평가 기준을 함께 고쳐야 합니다).
+기본 공격자는 h4이고, `_h5` 변형은 추가 토폴로지 포트 7의 h5를 공격자로 씁니다. `env/rehearsal.py --set alternate`로 두 공격자를 비교할 수 있습니다.
 

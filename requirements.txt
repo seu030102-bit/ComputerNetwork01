@@ -13,4 +13,6 @@ streamlit             # 대시보드(dashboard/app.py). 이 환경에서는 시�
 # 선택
 #   shap       경보 근거 SHAP 설명 (model/README.md: 가상환경에 설치)
 #   anthropic  LLM 분석가 실제 호출 (llm/run.sh)
+#   openai     Upstage LLM 실제 호출
+#   google-genai  Gemini Developer API 실제 호출
 # apt 로 설치: mininet openvswitch-switch python3-os-ken (sdn/README.md)

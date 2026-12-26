@@ -18,7 +18,7 @@ PREFIX = 24
 @dataclass(frozen=True)
 class HostSpec:
     name: str       # Mininet 호스트 이름 (h1, gw, ...)
-    role: str       # client / gateway / dhcp_server / attacker
+    role: str       # client / gateway / dhcp_server / attacker / attacker_alt
     mac: str        # 소문자 콜론 (data-format.md 규칙)
     ip: str         # 10.0.0.X
     port: int       # s1-eth<port>
@@ -27,12 +27,13 @@ class HostSpec:
         return {"mac": self.mac, "ip": self.ip, "sw": SWITCH, "port": self.port}
 
 
-# 스위치 1대 + 정상 PC 3대 + 게이트웨이 + DHCP 서버 + 공격자 1대
+# 스위치 1대 + 정상 PC 3대 + 게이트웨이 + DHCP 서버 + 공격자 2대
 HOSTS: list[HostSpec] = [
     HostSpec("h1",   "client",      "00:00:00:00:00:01", "10.0.0.1",   1),
     HostSpec("h2",   "client",      "00:00:00:00:00:02", "10.0.0.2",   2),
     HostSpec("h3",   "client",      "00:00:00:00:00:03", "10.0.0.3",   3),
     HostSpec("h4",   "attacker",    "00:00:00:00:00:04", "10.0.0.4",   4),
+    HostSpec("h5",   "attacker_alt", "00:00:00:00:00:05", "10.0.0.5",   7),
     HostSpec("gw",   "gateway",     "00:00:00:00:00:fe", "10.0.0.254", 5),
     HostSpec("dhcp", "dhcp_server", "00:00:00:00:00:fd", "10.0.0.253", 6),
 ]

@@ -307,6 +307,7 @@ class FeatureAggregator:
                 tcp_synack_in=h.tcp_synack_in, tcp_rst_in=h.tcp_rst_in,
                 icmp_unreach_in=h.icmp_unreach_in,
                 dst_ips=len(h.dst_ip_count), dst_ports=len(h.dst_port_set),
+                dst_port_values=sorted(h.dst_port_set),
                 top_dst_share=round(top, 4), dns_resp=h.dns_resp))
         return recs
 

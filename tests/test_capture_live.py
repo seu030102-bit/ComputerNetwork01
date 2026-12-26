@@ -104,7 +104,8 @@ class TestRuleBridge(Base):
         bridge.feed(feat)
         bridge.feed(make("feat_host", ts=T + 1, win=1, host=ATK, pkts=1))  # 정상 → 경보 없음
         bridge.close()
-        alerts = [json.loads(l) for l in open(self.tmp / "alerts_rule.jsonl", encoding="utf-8")]
+        with open(self.tmp / "alerts_rule.jsonl", encoding="utf-8") as fh:
+            alerts = [json.loads(line) for line in fh]
         self.assertEqual(len(alerts), 1)
         a = alerts[0]
         self.assertEqual((a["attack"], a["attacker"]["mac"]), ("arp_spoof", ATK["mac"]))
