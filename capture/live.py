@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import signal
 import socket
@@ -166,7 +167,11 @@ class LlmBridge:
     def __init__(self, run_dir: Path, inbox: Path | None,
                  blocked: BlockState | None = None, clipper: AlertClipper | None = None):
         from llm.detect import LlmDetector
+        from llm.release import ReleaseGuard
         self.detector = LlmDetector()
+        self.release = ReleaseGuard()       # 해제는 LLM 판단 + 최근 특징으로 이중 확인
+        self.refused = 0    # LLM이 해제를 요청했지만 거부한 수
+        self.held = 0       # 아직 해제할 수 없어 LLM에 묻지 않은 창 수
         self.out = open(run_dir / "alerts_llm.jsonl", "a", encoding="utf-8")
         self.inbox = None
         if inbox is not None:
@@ -186,10 +191,12 @@ class LlmBridge:
         self._worker.start()
 
     def feed(self, rec: dict) -> None:
+        self.release.observe(rec)       # LLM 대기열과 무관하게 모든 창을 바로 반영
         watched = False
         if self.blocked is not None:
             self.blocked.poll()
             macs, ports = self.blocked.watched(time.time())
+            self.release.note_blocked(macs, ports, time.time())
             watched = watched_target(rec, macs, ports)
         with self._cv:
             self._seq += 1
@@ -218,6 +225,14 @@ class LlmBridge:
         if self.blocked is not None:
             self.blocked.poll()
             watch_macs, watch_ports = self.blocked.watched(time.time())
+        if suspicion_score(rec) == 0 and watched_target(rec, watch_macs, watch_ports):
+            # 해제 여부만 묻는 창. 어차피 해제할 수 없는 때라면 LLM을 부르지 않는다(호출 한도 절약).
+            host = rec.get("host") or {}
+            tgt = {"mac": host.get("mac"),
+                   "port": host.get("port") if host else rec.get("port")}
+            if self.release.why_refused(tgt, rec, time.time()):
+                self.held += 1
+                return
         got = self.detector.feed(rec, watch_macs=watch_macs, watch_ports=watch_ports)
         brief = got.get("brief") or ""
         if got.get("source") not in (None, "skip"):
@@ -234,6 +249,11 @@ class LlmBridge:
                 return
             if not blocked_now:
                 print(f"[live] LLM 해제 거부: 차단되지 않은 대상 {brief}", flush=True)
+                return
+            why = self.release.why_refused(ub, rec, time.time())
+            if why:
+                self.refused += 1
+                print(f"[live] LLM 해제 거부: {why} {brief}", flush=True)
                 return
             write(self.inbox, ub)
             print(f"[live] LLM 해제 요청 {ub} blocked={blocked_now}", flush=True)
@@ -348,7 +368,13 @@ class LiveCapture:
                 data, ancdata, _flags, _addr = sock.recvmsg(MAX_FRAME, anc)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as exc:
+                # mon0은 만들어진 뒤에 켜진다(env/run.py). 켜지기 전에 붙으면 커널이 ENETDOWN을 한 번
+                # 돌려주는데, 소켓은 살아 있어 인터페이스가 켜지면 그대로 받는다. 여기서 끝내면
+                # 실험 내내 패킷 0개가 된다. 정말 사라진 경우는 run()이 iface_exists로 끝낸다.
+                if exc.errno == errno.ENETDOWN and iface_exists(self.iface):
+                    time.sleep(0.02)
+                    continue
                 break
             ts = None
             for level, typ, cdata in ancdata:
@@ -498,9 +524,15 @@ def main() -> int:
         tail += f", 경보 {bridge.count}개"
         if blocked is not None:
             tail += f" (이미 차단돼 억제 {bridge.suppressed}개)"
+        if a.llm:
+            tail += f", LLM 해제 거부 {bridge.refused}건·보류한 창 {bridge.held}개"
         if clipper is not None:
             tail += f", 경보 pcap {len(clipper.written)}개"
     print(f"[live] 끝: {cap.summary()}{tail}")
+    if cap.agg.packets == 0:
+        # 탐지 실패와 구분되도록 실패로 끝냄 (run_demo.sh가 이 코드를 보고 멈춤)
+        print("[live] 캡처 실패: 패킷을 하나도 받지 못함. 이 실험은 탐지 평가에 쓰지 마세요.")
+        return 3
     return 0
 
 

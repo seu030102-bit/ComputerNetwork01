@@ -41,7 +41,7 @@ class HostAgg:
                  "arp_rep_unsolicited", "claims", "conflicts",
                  "dhcp_offer", "dhcp_ack", "dhcp_discover",
                  "tcp_syn", "tcp_synack_in", "tcp_rst_in", "icmp_unreach_in",
-                 "dns_resp", "dst_ip_count", "dst_port_set", "ip")
+                 "dns_resp", "dst_ip_count", "dst_port_set", "syn_port_set", "ip")
 
     def __init__(self):
         for f in self.__slots__:
@@ -50,6 +50,7 @@ class HostAgg:
         self.conflicts = set()
         self.dst_ip_count = defaultdict(int)
         self.dst_port_set = set()
+        self.syn_port_set = set()    # 연결을 시작한(SYN) 목적지 포트만
         self.ip = None
 
 
@@ -206,6 +207,8 @@ class FeatureAggregator:
                         h.dst_port_set.add(p.tcp_dport)
                     if is_syn:
                         h.tcp_syn += 1
+                        if p.tcp_dport:
+                            h.syn_port_set.add(p.tcp_dport)
                 elif p.udp_dport is not None:
                     if p.udp_dport:
                         h.dst_port_set.add(p.udp_dport)
@@ -307,7 +310,7 @@ class FeatureAggregator:
                 tcp_synack_in=h.tcp_synack_in, tcp_rst_in=h.tcp_rst_in,
                 icmp_unreach_in=h.icmp_unreach_in,
                 dst_ips=len(h.dst_ip_count), dst_ports=len(h.dst_port_set),
-                dst_port_values=sorted(h.dst_port_set),
+                dst_port_values=sorted(h.syn_port_set),
                 top_dst_share=round(top, 4), dns_resp=h.dns_resp))
         return recs
 

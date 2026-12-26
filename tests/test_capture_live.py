@@ -148,6 +148,23 @@ class TestAggregator(unittest.TestCase):
         self.agg.add(self.pkt(T + 0.5, ATK["mac"], "10.0.0.4", "10.0.0.1", op=1))
         self.assertEqual(self.agg.late, 1)
 
+    def test_only_syn_ports_count_toward_slow_scan(self):
+        # SYN 플러드 피해자는 공격자의 무작위 포트로 응답한다. 이 포트를 세면 피해자가 스캐너로 보인다.
+        from scapy.all import IP, TCP, Ether
+        victim = "00:00:00:00:00:01"
+        for i in range(50):
+            p = (Ether(src=victim, dst=ATK["mac"]) / IP(src="10.0.0.1", dst="10.0.0.4")
+                 / TCP(sport=80, dport=20000 + i, flags="RA"))
+            p.time = T + i * 0.01
+            self.agg.add(p)
+        p = (Ether(src=victim, dst="00:00:00:00:00:fe") / IP(src="10.0.0.1", dst="10.0.0.254")
+             / TCP(sport=40000, dport=8000, flags="S"))
+        p.time = T + 0.6
+        self.agg.add(p)
+        rec = [r for r in self.agg.flush(None)[1][0] if r["host"]["mac"] == victim][0]
+        self.assertEqual(rec["dst_port_values"], [8000])
+        self.assertEqual(rec["dst_ports"], 51)      # AI 특징의 뜻은 그대로
+
     def test_unknown_mac_goes_to_null_segment(self):
         self.agg.add(self.pkt(T, "02:aa:bb:cc:dd:01", "10.0.0.9", "10.0.0.1", op=1))
         segs = self.agg.flush(None)[1][1]
