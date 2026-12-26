@@ -167,13 +167,18 @@ def summarize(run_dir: Path) -> dict:
     }
 
 
+def clock(ts: float) -> str:
+    """기록의 유닉스 시각을 사람이 읽는 시:분:초로."""
+    return time.strftime("%H:%M:%S", time.localtime(ts)) + f".{int(ts * 10) % 10}"
+
+
 def alert_rows(run_dir: Path) -> list[dict]:
     """경보를 표에 바로 쓸 수 있는 행(dict)으로 변환."""
     rows = []
     for a in load_alerts(run_dir):
         atk = a.get("attacker") or {}
         rows.append({
-            "시각": round(a["ts"], 2),
+            "시각": clock(a["ts"]),
             "탐지기": a.get("detector", "rule"),
             "공격": a["attack"],
             "확신도": a.get("score"),
@@ -192,7 +197,7 @@ def action_rows(run_dir: Path) -> list[dict]:
     for a in load_actions(run_dir):
         tgt = a.get("target") or {}
         rows.append({
-            "시각": round(a["ts"], 2),
+            "시각": clock(a["ts"]),
             "조치": a.get("action", "-"),
             "대상MAC": tgt.get("mac") or "-",
             "스위치": tgt.get("sw") or "-",
