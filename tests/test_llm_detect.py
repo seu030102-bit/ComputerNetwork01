@@ -215,6 +215,35 @@ class TestFairInput(unittest.TestCase):
         self.assertTrue(should_query(now))
         self.assertEqual([h["sec_ago"] for h in det.history(now)], [15.0, 10.0, 5.0])
 
+    def test_slow_scan_is_asked_after_ports_add_up(self):
+        from common.records import endpoint
+        from llm.detect import LlmDetector, should_query
+        det = LlmDetector(client=object())
+        asked = []
+        for i in range(4):
+            ports = list(range(1 + 5 * i, 6 + 5 * i))
+            rec = {**HOST, "ts": 1798290000.0 + 5 * i, "win": 5, "arp_ip_conflicts": 0,
+                   "arp_rep_unsolicited": 0, "tcp_syn": 5, "dst_ports": 5, "dst_port_values": ports,
+                   "host": endpoint("00:00:00:00:00:04", "10.0.0.4", "s1", 4)}
+            asked.append(should_query(det.remember(rec)))
+        self.assertEqual(asked, [False, True, True, True])
+
+    def test_gateway_dns_answers_do_not_use_quota(self):
+        from llm.detect import should_query
+        gw = {"mac": "00:00:00:00:00:fe", "ip": "10.0.0.254", "sw": "s1", "port": 5}
+        self.assertFalse(should_query({**NORMAL, "host": gw, "dns_resp": 3, "pkts": 8}))
+
+
+class TestRateLimiter(unittest.TestCase):
+    def test_rolling_minute(self):
+        from llm.client import RateLimiter
+        lim = RateLimiter(2)
+        lim.note(0.0)
+        lim.note(1.0)
+        self.assertFalse(lim.ready(59.0))
+        self.assertTrue(lim.ready(60.5))
+        self.assertTrue(RateLimiter(0).ready(0.0))
+
 
 if __name__ == "__main__":
     unittest.main()

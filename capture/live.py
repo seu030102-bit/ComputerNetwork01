@@ -194,7 +194,7 @@ class LlmBridge:
 
     def feed(self, rec: dict) -> None:
         self.release.observe(rec)       # LLM 대기열과 무관하게 모든 창을 바로 반영
-        self.detector.remember(rec)
+        rec = self.detector.remember(rec)
         watched = False
         if self.blocked is not None:
             self.blocked.poll()
@@ -216,6 +216,11 @@ class LlmBridge:
                     self._cv.wait(0.2)
                 if not self._q and self._stop:
                     return
+                if self._q[0][0] < 0 and not self.detector.limiter.ready(time.time()):
+                    if self._stop:
+                        return          # 실험이 끝났다. 한도가 풀리기를 기다리지 않는다
+                    self._cv.wait(0.2)  # 기다리는 동안 더 의심스러운 창이 오면 그것부터 본다
+                    continue
                 _score, _seq, rec = self._q.pop(0)
             try:
                 self._handle(rec)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -57,6 +58,35 @@ class _LlmError(Exception):
     def __init__(self, error_type: str):
         super().__init__(error_type)
         self.error_type = error_type
+
+
+class RateLimiter:
+    """최근 60초 호출 수를 한도 안으로 유지한다. rpm이 0이면 제한 없음.
+
+    Gemini 무료 등급은 분당 약 15회를 넘으면 429를 돌려준다(2026-12-26 실측). 넘겨서 실패하는 것보다
+    기다렸다가 그 순간 가장 의심스러운 창을 묻는 편이 낫다.
+    """
+    def __init__(self, rpm: int):
+        self.rpm = rpm
+        self._sent: list[float] = []
+
+    def ready(self, now: float) -> bool:
+        self._sent = [t for t in self._sent if now - t < 60.0]
+        return self.rpm <= 0 or len(self._sent) < self.rpm
+
+    def note(self, now: float) -> None:
+        self._sent.append(now)
+
+
+def default_rpm(provider: str | None) -> int:
+    """분당 호출 한도. LLM_RPM으로 바꿀 수 있다(유료 등급이면 크게)."""
+    raw = os.environ.get("LLM_RPM", "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return 14 if provider == "gemini" else 0
+
+
+_LOG_LOCK = threading.Lock()
 
 
 class _GeminiHttpError(Exception):
@@ -434,5 +464,5 @@ class LlmClient:
             "latency_ms": latency_ms,
             "retries": retries,
         }
-        with open(self._log_dir / _LOG_FILE, "a", encoding="utf-8") as fh:
+        with _LOG_LOCK, open(self._log_dir / _LOG_FILE, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")

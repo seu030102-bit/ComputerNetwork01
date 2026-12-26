@@ -14,6 +14,7 @@ from collections import deque
 from common.records import make
 from env.hosts import HOSTS, by_role
 from llm.analyst import default_model, make_client
+from llm.client import RateLimiter, default_rpm
 from llm.guard import check, parse_decision
 from rules.detect import (
     ARP_UNSOLICITED_MIN, DHCP_STARVE_CHADDRS, DHCP_STARVE_DISCOVER,
@@ -24,18 +25,26 @@ from rules.detect import (
 SYSTEM = (
     "You are a detector for an isolated Mininet lab LAN. "
     "Input: one feature window ('now'), up to 5 earlier windows of the same host or segment "
-    "('history', oldest first, only nonzero counters), and 'normal_max', the largest values "
-    "seen in 10 minutes of normal traffic. Reply with JSON only. "
+    "('history', oldest first, only nonzero counters), 'last_60s' (totals over the last minute; "
+    "dst_ports is the number of distinct ports, windows_with_new_macs counts 5-second windows), "
+    "and 'normal_max', the largest values seen in 10 minutes of normal traffic. "
+    "Slow attacks look small in one window, so always compare with history and last_60s. "
+    "Reply with JSON only. "
     "What each attack looks like: "
     "arp_spoof: a host answers ARP nobody asked for (arp_rep_unsolicited) or claims an IP "
     "owned by another MAC (arp_ip_conflicts). "
     "dhcp_rogue: a host that is not the DHCP server sends dhcp_offer or dhcp_ack. "
     "dns_spoof: a host that is not the gateway (the only DNS server) sends dns_resp. "
-    "dhcp_starve: many different client MACs (dhcp_chaddrs) send DHCP DISCOVER and new ones keep "
-    "coming window after window; new_src_macs rises too, so prefer dhcp_starve over mac_flood "
-    "when dhcp_discover is present. A few new devices joining once is normal. "
+    "dhcp_starve: different client MACs send DHCP DISCOVER and NEW ones keep coming window after "
+    "window (new_src_macs stays above zero together with dhcp_discover), because the attacker uses "
+    "each MAC once. Even 1 new MAC per second is an attack if it continues for 3 or more windows. "
+    "Not an attack: several devices joining together. They appear in one burst (new_src_macs is "
+    "large once, then zero) and the same MACs retry, so dhcp_discover stays but new_src_macs is "
+    "zero. If you only see the first burst of 15 or fewer new MACs, decide normal and hold; the "
+    "next window will tell. Prefer dhcp_starve over mac_flood when dhcp_discover is present. "
     "mac_flood: many never-seen source MACs (new_src_macs) without DHCP. "
-    "port_scan: one host sends SYN to many different destination ports (dst_ports grows with tcp_syn). "
+    "port_scan: one host sends SYN to many different destination ports (dst_ports grows with "
+    "tcp_syn). A slow scan has few ports per window but last_60s dst_ports far above normal_max. "
     "syn_flood: many SYN to one or very few ports (dst_ports small) and http_req stays near zero. "
     "http_flood: many http_req to one port; the SYNs belong to real requests. "
     "Values within normal_max are normal. ARP counters of zero mean it is not arp_spoof. "
@@ -58,6 +67,9 @@ NORMAL_MAX = {
     5: {"tcp_syn": 12, "http_req": 6, "arp_rep_unsolicited": 0, "arp_ip_conflicts": 0},
 }
 HISTORY = 5
+# 최근 60초 동안 정상 호스트 하나가 SYN을 보낸 서로 다른 포트 수의 최댓값 (2026-12-26 실험 60회)
+NORMAL_PORTS_60S = 2
+ASK_PORTS_60S = 10          # 이보다 많으면 창 하나가 조용해도 LLM에 묻는다
 _HISTORY_KEYS = (
     "pkts", "arp_rep", "arp_rep_unsolicited", "arp_ip_conflicts", "dhcp_offer", "dhcp_ack",
     "dhcp_discover", "dhcp_chaddrs", "new_src_macs", "src_macs", "tcp_syn", "tcp_synack_in",
@@ -97,6 +109,7 @@ def suspicion_score(feat: dict) -> int:
     if _n(feat, "pkts") <= 0 and feat.get("type") == "feat_host":
         return 0
     score = 0
+    mac = ((feat.get("host") or {}).get("mac") or "").lower()
     if feat.get("type") == "feat_host":
         if _n(feat, "arp_ip_conflicts") > 0:
             score += 100 + _n(feat, "arp_ip_conflicts")
@@ -104,7 +117,8 @@ def suspicion_score(feat: dict) -> int:
             score += 80 + _n(feat, "arp_rep_unsolicited")
         elif feat.get("win") == 5 and _n(feat, "arp_rep_unsolicited") > 0:
             score += 40 + _n(feat, "arp_rep_unsolicited")
-        if _n(feat, "dhcp_offer") or _n(feat, "dhcp_ack"):
+        if ((_n(feat, "dhcp_offer") or _n(feat, "dhcp_ack"))
+                and mac not in {h.mac.lower() for h in by_role("dhcp_server")}):
             score += 70
         if (_n(feat, "dst_ports") >= PORT_SCAN_DST_PORTS
                 and _n(feat, "tcp_syn") >= PORT_SCAN_MIN_SYN):
@@ -113,9 +127,8 @@ def suspicion_score(feat: dict) -> int:
                 and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS):
             score += 60
         if _n(feat, "dns_resp") > 0:
-            # 게이트웨이의 정상 응답은 뒤로 미루고, 다른 호스트의 응답은 먼저 본다
-            mac = ((feat.get("host") or {}).get("mac") or "").lower()
-            score += 20 if mac in _dns_servers() else 75
+            # 게이트웨이의 응답은 정상이라 묻지 않는다(호출 한도 절약). 다른 호스트의 응답은 먼저 본다
+            score += 0 if mac in _dns_servers() else 75
     else:
         if feat.get("win") == 1 and (
                 _n(feat, "dhcp_discover") >= DHCP_STARVE_DISCOVER
@@ -131,6 +144,9 @@ def suspicion_score(feat: dict) -> int:
             _n(feat, "tcp_syn") > NORMAL_MAX[5 if feat.get("win") == 5 else 1]["tcp_syn"]
             or _n(feat, "http_req") > NORMAL_MAX[5 if feat.get("win") == 5 else 1]["http_req"]):
         score = 55
+    if (feat.get("type") == "feat_host" and score < 55 and _n(feat, "dst_ports") >= 2
+            and (feat.get("recent") or {}).get("dst_ports", 0) >= ASK_PORTS_60S):
+        score = 55                      # 느린 스캔: 창 하나로는 정상처럼 보인다
     if score and feat.get("win") == 5:
         score += 10
     return score
@@ -173,9 +189,11 @@ def feature_payload(feat: dict, currently_blocked: bool = False,
     호스트 역할은 게이트웨이·DHCP 서버만 알려 준다. 예전에는 h4가 role=attacker로 들어가
     정답이 입력에 섞여 있었다.
     """
-    now = {k: v for k, v in feat.items() if k not in ("extra", "v", "dst_port_values")}
+    now = {k: v for k, v in feat.items() if k not in ("extra", "v", "dst_port_values", "recent")}
     keep = {"now": now, "history": history or [],
-            "normal_max": NORMAL_MAX.get(feat.get("win"), {})}
+            "last_60s": feat.get("recent") or {},
+            "normal_max": {**NORMAL_MAX.get(feat.get("win"), {}),
+                           "last_60s_dst_ports": NORMAL_PORTS_60S}}
     keep["currently_blocked"] = bool(currently_blocked)
     keep["lab_hosts"] = [
         {"role": h.role if h.role in ("gateway", "dhcp_server") else "host",
@@ -226,6 +244,8 @@ class LlmDetector:
         self.legit_dhcp = {h.mac.lower() for h in by_role("dhcp_server")}
         self.last_query: dict[tuple, float] = {}
         self._past: dict[tuple, deque] = {}
+        self._minute: dict[tuple, deque] = {}
+        self.limiter = RateLimiter(default_rpm(getattr(self.client, "_provider", None)))
 
     def _rule_alert(self, feat: dict) -> dict | None:
         if feat.get("type") == "feat_host":
@@ -252,11 +272,28 @@ class LlmDetector:
         return (feat.get("type"), host.get("mac") or (feat.get("sw"), feat.get("port")),
                 feat.get("win"))
 
-    def remember(self, feat: dict) -> None:
-        """창이 나오는 순서대로 호출. 대기열에서 건너뛴 창도 history에는 남는다."""
-        if feat.get("type") in ("feat_host", "feat_seg"):
-            brief = {k: feat[k] for k in _HISTORY_KEYS if feat.get(k)}
-            self._past.setdefault(self._who(feat), deque(maxlen=60)).append((feat["ts"], brief))
+    def remember(self, feat: dict) -> dict:
+        """창이 나오는 순서대로 호출. 대기열에서 건너뛴 창도 history에는 남는다.
+
+        5초 창에는 최근 60초 합계(recent)를 붙인 사본을 돌려준다.
+        """
+        if feat.get("type") not in ("feat_host", "feat_seg"):
+            return feat
+        who = self._who(feat)
+        brief = {k: feat[k] for k in _HISTORY_KEYS if feat.get(k)}
+        self._past.setdefault(who, deque(maxlen=60)).append((feat["ts"], brief))
+        if feat.get("win") != 5:
+            return feat
+        minute = self._minute.setdefault(who, deque())
+        minute.append((feat["ts"], brief, set(feat.get("dst_port_values") or ())))
+        while minute[0][0] <= feat["ts"] - 60:
+            minute.popleft()
+        total = {k: sum(b.get(k, 0) for _, b, _ in minute)
+                 for k in ("tcp_syn", "tcp_rst_in", "dhcp_discover", "new_src_macs",
+                           "http_req", "dns_resp")}
+        total["windows_with_new_macs"] = sum(b.get("new_src_macs", 0) > 0 for _, b, _ in minute)
+        total["dst_ports"] = len(set().union(*(p for _, _, p in minute)))
+        return {**feat, "recent": {k: v for k, v in total.items() if v}}
 
     def history(self, feat: dict) -> list[dict]:
         past = list(self._past.get(self._who(feat), ()))     # 다른 스레드가 덧붙일 수 있어 복사
@@ -268,6 +305,7 @@ class LlmDetector:
             return None
         prompt = json.dumps(
             feature_payload(feat, currently_blocked, self.history(feat)), ensure_ascii=False)
+        self.limiter.note(time.time())
         try:
             resp = self.client.messages.create(
                 model=default_model(),

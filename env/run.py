@@ -45,7 +45,8 @@ DHCP_POOL = ("10.0.0.100", "10.0.0.150")
 
 def _child_env() -> str:
     """호스트 안에서 공격·트래픽 스크립트를 실행할 때 붙이는 환경변수."""
-    return f"PYTHONPATH={ROOT} LAB_OK=1 LAB_TOPO={TOPO} "
+    # exec: 종료 신호가 셸이 아니라 프로그램에 바로 가게 한다
+    return f"exec env PYTHONPATH={ROOT} LAB_OK=1 LAB_TOPO={TOPO} "
 
 
 MON_PORT = "mon0"  # 캡처 전용 OVS 내부 포트 (호스트와 연결 안 됨)

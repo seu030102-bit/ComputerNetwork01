@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import random
+import signal
 import subprocess
+import sys
 import time
 
 from env.hosts import GATEWAY_IP, by_role
@@ -35,6 +37,8 @@ def server(duration: float, http_port: int) -> None:
     iperf3 서버는 `-1`(단발) 없이 띄워서, 여러 클라이언트가 번갈아
     video(UDP)/file(TCP) 전송을 반복해도 계속 응답합니다.
     """
+    # run.py가 끝낼 때 SIGTERM을 보낸다. 그냥 죽으면 아래 finally가 돌지 않아 웹 서버가 실험마다 하나씩 남았다.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     procs = [
         subprocess.Popen(["iperf3", "-s"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL),
