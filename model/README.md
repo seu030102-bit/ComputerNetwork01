@@ -282,8 +282,7 @@ python3 model/live_infer.py --run-dir data/runs/<run_id> --replay
 - AI가 규칙보다 약 0.1초 늦은 이유: 규칙은 `live.py` 안에서 바로 판정하고, AI는 별도 프로세스가
   파일을 0.1초마다 확인하기 때문입니다.
 - 한 줄씩 판정할 때는 랜덤포레스트를 1스레드로 둡니다(병렬 분배 비용이 판정보다 큼).
-- 데모 스크립트(`run_demo.sh`, P1)는 아직 캡처가 끝난 뒤 `infer.py`를 돌립니다. 실시간 AI를
-  데모에 넣을지는 P1과 협의가 필요합니다.
+- 데모에서는 `run_demo.sh <시나리오> --ai`가 `live_infer.py`를 함께 띄웁니다.
 
 ## 구성
 

@@ -204,9 +204,9 @@ def main() -> None:
 
     # --- 요약 메트릭 ---
     s = summarize(run_dir)
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4 = st.columns([3, 3, 1, 1])
     c1.metric("시나리오", s["scenario"])
-    c2.metric("공격", ", ".join(s["attacks"]) or "-")
+    c2.metric("공격", ", ".join(dict.fromkeys(s["attacks"])) or "-")
     c3.metric("경보 수", s["n_alerts"])
     c4.metric("차단 수", s["n_actions"])
 
@@ -218,15 +218,13 @@ def main() -> None:
     else:
         st.info("특징 기록이 없습니다.")
 
-    # --- 탐지기별 집계 ---
-    st.subheader("탐지기별 경보 수")
-    if s["by_detector"]:
-        st.bar_chart(s["by_detector"])
-    else:
-        st.info("아직 경보가 없습니다.")
+    # --- 차단 상태 (관리자가 바로 보고 풀 수 있게 위쪽에) ---
+    _blocked_panel(run_dir, is_running_now)
 
     # --- 경보 목록 ---
     st.subheader("경보 목록")
+    if s["by_detector"]:
+        st.caption("탐지기별 경보 수: " + ", ".join(f"{k} {n}" for k, n in s["by_detector"].items()))
     rows = alert_rows(run_dir)
     if rows:
         st.dataframe(rows, use_container_width=True)
@@ -241,7 +239,6 @@ def main() -> None:
     else:
         st.info("차단 기록 없음.")
 
-    _blocked_panel(run_dir, is_running_now)
     _clip_panel(run_dir)
 
     # --- 호스트 구성 ---

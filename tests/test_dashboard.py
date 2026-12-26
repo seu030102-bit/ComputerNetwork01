@@ -363,6 +363,10 @@ class TestLiveView(unittest.TestCase):
         self.assertFalse(load.is_running(self.run_dir))
         self.assertEqual(load.load_actions(self.run_dir), [])
 
+    def test_clock_is_readable(self):
+        ts = time.mktime((2026, 12, 27, 1, 45, 54, 0, 0, -1)) + 0.93
+        self.assertEqual(load.clock(ts), "01:45:54.9")
+
     def test_blocked_now_drops_released_and_expired(self):
         acts = [self.act("block", 0, 4, "s2", mac="aa"), self.act("block", 0, 7, "s3"),
                 self.act("block", 0, 2, "s2", ttl=-1), self.act("unblock", 1, 7, "s3")]
