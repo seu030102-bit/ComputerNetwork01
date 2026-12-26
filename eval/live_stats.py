@@ -52,6 +52,10 @@ def parse_rehearsal(md: Path) -> list[dict]:
 
 
 def metrics(run: Path, expect: str) -> dict:
+    if expect == "quiet":       # 정상 대조: 공격 라벨이 없다. 아무것도 막지 않으면 통과
+        done = (run / "meta.json").exists()
+        blocked = any(x.get("action") == "block" and x.get("ok") for x in jl(run / "actions.jsonl"))
+        return {"ok": done and not blocked, "detect": None, "block": None, "missing": not done}
     labs = jl(run / "labels.jsonl")
     if not labs:
         return {"ok": False, "detect": None, "block": None, "missing": True}
