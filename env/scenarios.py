@@ -283,6 +283,12 @@ for _n_dev in DHCP_JOIN:
         module="env.traffic.dhcp_join", args=["--devices", str(_n_dev)], attack_dur=30.0,
         params={"devices": _n_dev, "purpose": "false_positive_check"})
 
+# 정상 대조 10분: 평소 트래픽에 새 기기 2대가 5분 안에 하나씩 접속한다. 오탐과 시스템 부하를 함께 잰다
+SCENARIOS["normal_10min"] = Scenario(
+    name="normal_10min", attack="normal", attacker="h2", target="dhcp", module="env.traffic.dhcp_join",
+    args=["--devices", "2", "--spread", "300"], attack_dur=585.0,
+    params={"devices": 2, "purpose": "false_positive_check"})
+
 # ── 스위치 3대, 공격자 최대 2명 동시 (LAB_TOPO=multi) ────────────────────────
 MULTI: list[str] = []
 
