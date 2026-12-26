@@ -55,7 +55,7 @@
 
 이 첫 12월 23일 표는 현재 소스의 저속 규칙 보완 전에 만들어진 과거 기록이다. 아래의 후속 정상 대조와 `slow × 5` 실행은 별도 조건이며 이 표의 40회 결과와 합치지 않는다.
 
-탐지·차단 시간은 `labels.jsonl`의 공격 시작 시각부터 올바른 경보와 성공 action까지의 초 단위 값이다. 표에는 5개 실행의 중앙값과 최솟값–최댓값을 표시했다. 전체 원본 표는 [`data/demo_logs/rehearsal-20261223-125241.md`](../../../data/demo_logs/rehearsal-20261223-125241.md)에서 확인할 수 있다. 해당 40개 run 모두 `common/records.py check`를 통과했고 각 폴더에 pcap이 저장돼 있다.
+탐지·차단 시간은 `labels.jsonl`의 공격 시작 시각부터 올바른 경보와 성공 action까지의 초 단위 값이다. 표에는 5개 실행의 중앙값과 최솟값–최댓값을 표시했다. 전체 원본 표는 [`data/demo_logs/rehearsal-20261223-125241.md`](rehearsals/rehearsal-20261223-125241.md)에서 확인할 수 있다. 해당 40개 run 모두 `common/records.py check`를 통과했고 각 폴더에 pcap이 저장돼 있다.
 
 ## 2026-12-23 정상 대조와 저속 5회 재실행
 
