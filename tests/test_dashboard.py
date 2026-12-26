@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -322,6 +323,68 @@ class TestNotifyLlm(unittest.TestCase):
         p_empty = notify.format_alert(self._alert(), llm_summary="")
         self.assertEqual(p_no["embeds"][0]["description"],
                          p_empty["embeds"][0]["description"])
+
+
+class TestLiveView(unittest.TestCase):
+    """실험이 도는 동안(meta.json이 아직 없음) 대시보드가 보여 주는 것."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.now = time.time()
+        self.run_dir = self.base / time.strftime("%Y%m%d-%H%M%S-multi_two_arp", time.localtime(self.now - 5))
+        self.run_dir.mkdir()
+        rows = [{"type": "feat_host", "ts": self.now - 2, "pkts": 3},
+                {"type": "feat_host", "ts": self.now - 2, "pkts": 4},
+                {"type": "feat_host", "ts": self.now - 1, "pkts": 5}]
+        text = "".join(json.dumps(r) + "\n" for r in rows) + '{"type": "feat_ho'      # 쓰는 중인 줄
+        (self.run_dir / "features_1s.jsonl").write_text(text, encoding="utf-8")
+        self.live = self.base / "live_actions.jsonl"
+        old, load.LIVE_ACTIONS = load.LIVE_ACTIONS, self.live
+        self.addCleanup(setattr, load, "LIVE_ACTIONS", old)
+
+    def act(self, action, dt, port, sw, mac=None, ttl=300):
+        return {"type": "action", "ts": self.now + dt, "action": action, "ok": True,
+                "target": {"mac": mac, "ip": None, "sw": sw, "port": port},
+                "expires_ts": self.now + ttl if action != "unblock" else None}
+
+    def test_running_experiment_is_listed_with_live_blocks(self):
+        self.live.write_text("".join(json.dumps(a) + "\n" for a in (
+            self.act("block", -100, 1, "s1"), self.act("block", -1, 4, "s2"))), encoding="utf-8")
+        self.assertEqual(load.list_runs(self.base), [self.run_dir])
+        self.assertEqual(load.summarize(self.run_dir)["scenario"], "multi_two_arp")
+        self.assertEqual([a["target"]["port"] for a in load.load_actions(self.run_dir)], [4])
+        self.assertEqual([r["패킷/초"] for r in load.traffic_rows(self.run_dir)], [7, 5])
+
+    def test_finished_experiment_uses_its_own_record(self):
+        (self.run_dir / "meta.json").write_text("{}", encoding="utf-8")
+        self.live.write_text(json.dumps(self.act("block", -1, 4, "s2")) + "\n", encoding="utf-8")
+        self.assertFalse(load.is_running(self.run_dir))
+        self.assertEqual(load.load_actions(self.run_dir), [])
+
+    def test_blocked_now_drops_released_and_expired(self):
+        acts = [self.act("block", 0, 4, "s2", mac="aa"), self.act("block", 0, 7, "s3"),
+                self.act("block", 0, 2, "s2", ttl=-1), self.act("unblock", 1, 7, "s3")]
+        self.assertEqual([a["target"]["port"] for a in load.blocked_now(acts, self.now)], [4])
+
+    def test_unblock_request(self):
+        inbox = self.base / "admin.jsonl"
+        self.assertTrue(load.request_unblock("aa", 4, inbox))       # 컨트롤러가 없으면 파일도 만들지 않음
+        self.assertFalse(inbox.exists())
+        inbox.touch()
+        self.assertTrue(load.request_unblock(None, None, inbox))
+        self.assertEqual(load.request_unblock("aa", 4, inbox), "")
+        rec = json.loads(inbox.read_text(encoding="utf-8"))
+        self.assertEqual((rec["cmd"], rec["mac"], rec["port"]), ("unblock", "aa", 4))
+
+    def test_clip_outside_run_dir_is_ignored(self):
+        (self.run_dir / "alert_pcaps").mkdir()
+        (self.run_dir / "alert_pcaps" / "r.pcap").write_bytes(b"x")
+        (self.base / "secret").write_bytes(b"x")
+        (self.run_dir / "alert_pcaps" / "index.jsonl").write_text(
+            '{"alert_id":"r","file":"alert_pcaps/r.pcap"}\n{"alert_id":"e","file":"../secret"}\n', encoding="utf-8")
+        self.assertEqual([r["alert_id"] for r in load.clip_rows(self.run_dir)], ["r"])
 
 
 if __name__ == "__main__":

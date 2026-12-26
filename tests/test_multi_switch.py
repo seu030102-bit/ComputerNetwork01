@@ -115,7 +115,17 @@ for i in range(30):
 sw.block_from_alert(make("alert", ts=now, alert_id="r1", detector="rule", source="mac_flood",
     attack="mac_flood", score=1.0, attacker=endpoint(), victim=None, feature_ts=now, win=1,
     summary="", evidence={}))
-sw.unblock(port=7)
+from pathlib import Path
+admin = Path(d + "/admin.jsonl"); admin.touch()
+os.environ["SDN_ADMIN_INBOX"] = str(admin)
+sw._stop.clear()
+import threading
+threading.Thread(target=sw._watch_inbox, daemon=True).start()
+time.sleep(0.5)
+from dashboard.load import request_unblock
+request_unblock(None, 7, admin)
+time.sleep(0.7)
+sw._stop.set()
 out["actions"] = [[a["action"], a["target"]["sw"], a["target"]["port"]]
                   for a in map(json.loads, open(d + "/act.jsonl"))]
 out["left"] = sorted([k[0], k[2]] for k in sw._blocked)

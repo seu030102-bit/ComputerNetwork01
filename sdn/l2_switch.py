@@ -73,6 +73,11 @@ def _dhcp_message_type(pkt) -> int | None:
     return None
 
 
+def _admin_inbox() -> Path:
+    """대시보드가 쓰는 관리자 명령 파일. 경보 inbox와 달리 해제 명령만 받는다."""
+    return Path(os.environ.get("SDN_ADMIN_INBOX", str(ROOT / "data" / "sdn" / "admin.jsonl")))
+
+
 def _loc(dpid: int, port: int):
     """대응표에 넣을 위치. s1은 예전처럼 포트 번호만, 다른 스위치는 (dpid, 포트)."""
     return port if dpid == 1 else (dpid, port)
@@ -536,6 +541,8 @@ class L2Switch(app_manager.OSKenApp):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch(exist_ok=True)
         offset = path.stat().st_size
+        admin = _admin_inbox()
+        admin_offset = admin.stat().st_size if admin.exists() else 0
         while not self._stop.is_set():
             try:
                 self._expire()
@@ -549,6 +556,12 @@ class L2Switch(app_manager.OSKenApp):
                             reason=rec.get("reason") or "admin unblock")
                     elif rec.get("type") == "alert":
                         self.block_from_alert(rec)
+                if admin.exists():
+                    admin_offset, recs = read_new_records(admin, admin_offset)
+                    for rec in recs:
+                        if rec.get("cmd") == "unblock" and (rec.get("mac") or rec.get("port") is not None):
+                            self.unblock(mac=rec.get("mac"), port=rec.get("port"),
+                                         reason=rec.get("reason") or "admin unblock")
             except FileNotFoundError:
                 path.touch(exist_ok=True)
             except Exception:  # noqa: BLE001
