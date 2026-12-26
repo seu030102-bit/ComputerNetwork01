@@ -6,8 +6,8 @@
 실험은 eval/run_impact.sh가 만든다. 모든 값은 실험 폴더 기록에서 다시 센다.
 
   - 가로챈 패킷: 피해자(h1)가 다른 곳으로 보냈지만 공격자 MAC 앞으로 간 IPv4 패킷 (capture.pcap)
-  - 웹 접속: 공격 시간 동안 h1, h2가 게이트웨이 웹 서버에 접속한 성공률과 응답 시간 (impact.jsonl)
-  - 새 기기: 공격 중 접속한 새 기기가 주소를 받은 비율, 가짜 게이트웨이를 받은 비율 (impact.jsonl)
+  - 웹 접속: 공격 시간 동안 h1, h2가 게이트웨이 웹 서버에 접속한 성공률과 응답 시간 (impact.ndjson)
+  - 새 기기: 공격 중 접속한 새 기기가 주소를 받은 비율, 가짜 게이트웨이를 받은 비율 (impact.ndjson)
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def intercepted(pcap: Path, victim: str, attacker: str, attacker_ip: str, since:
 
 
 def measure(run: Path) -> dict | None:
-    labels, probes = jl(run / "labels.jsonl"), jl(run / "impact.jsonl")
+    labels, probes = jl(run / "labels.jsonl"), jl(run / "impact.ndjson")
     meta_p = run / "meta.json"
     if not labels or not probes or not meta_p.exists():
         return None
@@ -112,7 +112,7 @@ def main() -> None:
     a = p.parse_args()
     rows = [r for r in map(measure, a.runs) if r]
     if not rows:
-        sys.exit("impact.jsonl이 있는 실험이 없습니다")
+        sys.exit("impact.ndjson이 있는 실험이 없습니다")
     bad = [r["run"] for r in rows if r["enforce"] != r["blocked"]]
     text = table(rows) + (f"\n\n차단 설정과 기록이 다른 실행: {', '.join(bad)}" if bad else "") + "\n"
     if a.json:

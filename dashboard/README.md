@@ -56,6 +56,10 @@ python3 dashboard/notify.py data/runs/<run_id> --send
 - **차단 해제:** 도는 중인 실험의 "지금 차단 중"에서 버튼을 누르면 `data/sdn/admin.jsonl`에 해제 명령을 쓰고, 컨트롤러가
   0.2초 안에 읽어 규칙을 지운다. 이 파일로는 해제만 할 수 있다. 공격이 계속되면 다시 막힌다.
 - **패킷 내려받기:** `run_demo.sh ... --live --clip`으로 실행하면 경보마다 앞뒤 5초 패킷을 저장하고, 대시보드에서 받을 수 있다.
+- **알 수 없는 이상:** `run_demo.sh ... --anomaly`로 실행하면 규칙과 AI가 설명하지 못한 이상을 노란 알림으로 보여 준다.
+  경보 수에 넣지 않고, 자동으로 막지도 않는다(`model/anomaly.py`).
+- **사건 보고서:** 경보, 차단, 이상 기록을 공격한 곳별로 묶은 문서를 내려받는다. 명령으로는
+  `python3 eval/incident.py data/runs/<실험>`. 정답 라벨은 읽지 않는다.
 - 대시보드에는 로그인 기능이 없다. 실험 PC 안에서만 켠다(`--server.address localhost`).
 
 ## 자동 갱신 동작

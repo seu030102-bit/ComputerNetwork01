@@ -5,7 +5,7 @@
   - web : 게이트웨이 웹 서버에 0.5초마다 접속해 성공 여부와 응답 시간을 적는다.
   - join: 새 기기 N대가 DHCP로 주소를 받고, 받은 기본 게이트웨이가 무엇인지 적는다.
 
-env/run.py가 LAB_IMPACT=1일 때 Mininet 호스트 안에서 실행하고, 결과는 실험 폴더의 impact.jsonl에
+env/run.py가 LAB_IMPACT=1일 때 Mininet 호스트 안에서 실행하고, 결과는 실험 폴더의 impact.ndjson에
 모인다. 표는 eval/impact.py가 만든다.
 """
 

@@ -1,0 +1,66 @@
+{
+ "max": {
+  "feat_host:1": {
+   "pkts": 154,
+   "bytes": 716903,
+   "arp_req": 10,
+   "arp_rep": 6,
+   "arp_grat": 0,
+   "arp_rep_unsolicited": 0,
+   "arp_ip_claims": 1,
+   "arp_ip_conflicts": 0,
+   "dhcp_offer": 65,
+   "dhcp_ack": 75,
+   "dhcp_discover": 5,
+   "tcp_syn": 8,
+   "tcp_synack_in": 8,
+   "tcp_rst_in": 14,
+   "icmp_unreach_in": 0,
+   "dst_ips": 3,
+   "dst_ports": 10,
+   "dns_resp": 16
+  },
+  "feat_seg:1": {
+   "src_macs": 6,
+   "new_src_macs": 6,
+   "dhcp_discover": 30,
+   "dhcp_chaddrs": 6,
+   "dhcp_offer": 65,
+   "dhcp_servers": 1,
+   "arp_rep": 6,
+   "tcp_syn": 8
+  },
+  "feat_host:5": {
+   "pkts": 399,
+   "bytes": 2039155,
+   "arp_req": 25,
+   "arp_rep": 6,
+   "arp_grat": 0,
+   "arp_rep_unsolicited": 0,
+   "arp_ip_claims": 1,
+   "arp_ip_conflicts": 0,
+   "dhcp_offer": 65,
+   "dhcp_ack": 75,
+   "dhcp_discover": 10,
+   "tcp_syn": 16,
+   "tcp_synack_in": 16,
+   "tcp_rst_in": 26,
+   "icmp_unreach_in": 0,
+   "dst_ips": 3,
+   "dst_ports": 26,
+   "dns_resp": 28
+  },
+  "feat_seg:5": {
+   "src_macs": 6,
+   "new_src_macs": 6,
+   "dhcp_discover": 40,
+   "dhcp_chaddrs": 6,
+   "dhcp_offer": 65,
+   "dhcp_servers": 1,
+   "arp_rep": 6,
+   "tcp_syn": 16
+  }
+ },
+ "windows": 30901,
+ "runs": 109
+}

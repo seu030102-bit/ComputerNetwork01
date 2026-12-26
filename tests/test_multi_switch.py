@@ -1,5 +1,6 @@
-"""스위치 여러 대·동시 공격자 (Mininet 불필요)."""
+"""스위치 여러 대·동시 공격자 (env.run을 읽는 시험 하나만 Mininet 필요)."""
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -43,6 +44,7 @@ class TestTopology(unittest.TestCase):
         self.assertEqual(trunks, {"s1": [10, 11], "s2": [10], "s3": [10]})
         self.assertFalse([p for p in ports if p[1] in trunks[p[0]]])
 
+    @unittest.skipUnless(importlib.util.find_spec("mininet"), "Mininet 없음 (GitHub 자동 테스트)")
     def test_capture_mirrors_host_ports_only(self):
         out = in_multi("from env.run import _capture_steps;print('\\n'.join(_capture_steps()))")
         mirrors = [ln for ln in out.splitlines() if "create mirror" in ln]

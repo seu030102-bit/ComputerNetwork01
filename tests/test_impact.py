@@ -62,7 +62,7 @@ class Table(unittest.TestCase):
             "hosts": [{"name": "h1", "mac": H1}]}), encoding="utf-8")
         w = lambda n, rows: (d / n).write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")  # noqa: E731
         w("labels.jsonl", [{"start_ts": T, "end_ts": T + 20, "attacker": {"mac": H4, "ip": "10.0.0.4"}}])
-        w("impact.jsonl", [
+        w("impact.ndjson", [
             {"probe": "web", "host": "h1", "ts": T - 1, "ok": True, "ms": 1.0},
             {"probe": "web", "host": "h1", "ts": T + 1, "ok": on, "ms": 2.0},
             {"probe": "join", "host": "h3", "ts": T + 6, "ok": True, "router": "10.0.0.254" if on else "10.0.0.4"}])

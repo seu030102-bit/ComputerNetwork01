@@ -192,6 +192,19 @@ index는 기록 종류(`type`)가 아닌 단순 목록이라 `records.py check` 
 | `start_ts`, `end_ts` | 실수 | 잘라낸 구간 = [`feature_ts` − `win` − 앞 초, 경보 `ts` + 뒤 초] (기본 5초, 5초) |
 | `packets`, `bytes` | 정수 | 들어 있는 패킷 수, 바이트 수 |
 
+### 2.7 `notice`: 알 수 없는 이상 (model/anomaly.py)
+
+정상 트래픽에서 본 최댓값의 1.5배를 넘었는데 규칙·AI·LLM 경보가 없는 경우입니다. 공격 종류를 모르고
+공격에 반응한 피해자도 이상해 보일 수 있어, 경보(`alert`)와 따로 두고 **차단에는 쓰지 않습니다**.
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `ts`, `feature_ts`, `win` | | 알린 시각, 처음 벗어난 창의 시각, 창 크기 |
+| `where` | endpoint | 가장 크게 벗어난 곳. 구간 특징이면 `mac`, `ip`가 `null` |
+| `over` | 배열 | `{feature, value, normal_max}` 많이 벗어난 순서로 최대 4개 |
+| `others` | endpoint 배열 | 같은 때 함께 벗어난 곳 (최대 5개) |
+| `summary` | 문자열 | 대시보드에 보일 한 줄 설명 |
+
 ---
 
 ## 3. 실험 1회분 폴더 구조
@@ -210,6 +223,7 @@ data/runs/<run_id>/            run_id = YYYYMMDD-HHMMSS-<시나리오>  예: 202
 ├── alert_pcaps/               P2 ☆ 경보 앞뒤 패킷 (2.6)
 │   ├── index.jsonl
 │   └── <alert_id>.pcap
+├── notices.jsonl              ☆ 규칙·AI가 설명하지 못한 이상 (2.7, `--anomaly`일 때만)
 └── actions.jsonl              P4
 ```
 

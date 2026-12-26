@@ -22,6 +22,7 @@
 #   --llm                  실험 중 LLM이 특징을 보고 탐지·차단·해제를 결정 (--live 자동 포함).
 #                          호출 실패 시 규칙 탐지로 대체. --ai 와는 같이 쓰지 않음
 #                          (.venv-model/bin/python 자동 사용; AI_PYTHON, AI_MODEL, AI_THRESHOLDS로 변경 가능)
+#   --anomaly              정상 범위를 벗어난 '알 수 없는 이상'을 알림으로 남김 (model/anomaly.py, 차단 안 함, --live 자동 포함)
 #   --clip                 경보마다 앞뒤 5초 패킷을 실험 폴더의 alert_pcaps/ 에 저장 (대시보드에서 내려받기)
 #   --quiet                진행 메시지 생략, 마지막 요약만 출력
 #
@@ -43,6 +44,7 @@ LIVE=0
 AI=0
 LLM=0
 CLIP=0
+ANOMALY=0
 AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
 AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
 if [ -x ".venv-model/bin/python" ]; then
@@ -62,6 +64,7 @@ for a in "$@"; do
     --ai) AI=1; LIVE=1 ;;
     --llm) LLM=1; LIVE=1 ;;
     --clip) CLIP=1; LIVE=1 ;;
+    --anomaly) ANOMALY=1; LIVE=1 ;;
     --*) echo "모르는 옵션: $a" >&2; exit 2 ;;
     *) SCENARIO="$a" ;;
   esac
@@ -105,13 +108,19 @@ case "$SCENARIO" in multi_*) export LAB_TOPO=multi ;; *) export LAB_TOPO=single 
 OSKEN_PID=""
 LIVE_PID=""
 AI_PID=""
+ANOMALY_PID=""
 # 로그는 /tmp 밖에 둠: run.py의 Mininet 정리(cleanup)가 /tmp/*.log 를 지움
 LOG_DIR="$PWD/data/demo_logs"
 mkdir -p "$LOG_DIR"
 LIVE_LOG="$LOG_DIR/live.log"
 OSKEN_LOG="$LOG_DIR/osken.log"
 AI_LOG="$LOG_DIR/live_ai.log"
+ANOMALY_LOG="$LOG_DIR/anomaly.log"
 cleanup() {
+  if [ -n "$ANOMALY_PID" ]; then
+    kill "$ANOMALY_PID" 2>/dev/null || true
+    wait "$ANOMALY_PID" 2>/dev/null || true
+  fi
   if [ -n "$AI_PID" ]; then
     kill "$AI_PID" 2>/dev/null || true
     wait "$AI_PID" 2>/dev/null || true
@@ -190,6 +199,12 @@ if [ "$AI" -eq 1 ]; then
   AI_PID=$!
 fi
 
+if [ "$ANOMALY" -eq 1 ]; then
+  log "[demo] 처음 보는 공격 알림 대기 시작 (model/anomaly.py, 차단 안 함, 로그: $ANOMALY_LOG)"
+  python3 model/anomaly.py live --auto >"$ANOMALY_LOG" 2>&1 &
+  ANOMALY_PID=$!
+fi
+
 log "[demo] 1/7 실험 실행: $SCENARIO (controller=$CONTROLLER, live=$LIVE)"
 if [ "$CONTROLLER" = "remote" ]; then
   python3 env/run.py "$SCENARIO" --controller remote
@@ -252,6 +267,17 @@ if [ "$LIVE" -eq 1 ]; then
       echo "[demo] 실시간 AI 판정 실패 (exit $AI_RC). 로그: $AI_LOG" >&2
       exit 1
     fi
+  fi
+  if [ "$ANOMALY" -eq 1 ]; then
+    # 실험이 끝나면 보류 중인 이상(3초)까지 보고 스스로 끝난다
+    for _ in $(seq 1 80); do
+      kill -0 "$ANOMALY_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill "$ANOMALY_PID" 2>/dev/null || true
+    wait "$ANOMALY_PID" || echo "[demo] 경고: 이상 알림 프로그램 오류. 로그: $ANOMALY_LOG" >&2
+    ANOMALY_PID=""
+    [ "$QUIET" -eq 1 ] || cat "$ANOMALY_LOG"
   fi
 else
   log "[demo] 2/7 특징 추출"

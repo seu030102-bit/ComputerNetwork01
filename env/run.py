@@ -179,7 +179,7 @@ def configure_network(net, procs: list) -> None:
 
 def start_impact_probes(net, scn: Scenario, run_dir: Path, procs: list) -> None:
     """LAB_IMPACT=1이면 정상 기기 쪽에서 피해를 잰다 (eval/impact.py)."""
-    out = run_dir / "impact.jsonl"
+    out = run_dir / "impact.ndjson"
     for name in ("h1", "h2"):
         procs.append(net.get(name).popen(
             f"{_child_env()}python3 -m env.traffic.impact_probe web --host {name} --out {out} "
@@ -192,7 +192,7 @@ def start_join_probe(net, scn: Scenario, run_dir: Path, procs: list, delay: floa
     left = scn.attack_dur + scn.cooldown - delay - 1
     procs.append(net.get("h3").popen(
         f"sleep {delay}; {_child_env()}python3 -m env.traffic.impact_probe join --host h3 "
-        f"--out {run_dir / 'impact.jsonl'} --devices 3 --duration {left}", shell=True))
+        f"--out {run_dir / 'impact.ndjson'} --devices 3 --duration {left}", shell=True))
 
 
 def new_seed() -> int:

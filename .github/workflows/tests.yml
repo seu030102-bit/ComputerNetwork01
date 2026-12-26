@@ -1,0 +1,24 @@
+# 코드를 올리거나 PR을 열 때마다 단위 테스트를 돌린다.
+# Mininet이 필요한 실제 공격 실험은 여기서 돌지 않는다 (env/rehearsal.py, integration_test.sh).
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 단위 테스트
+        run: python -m unittest discover -s tests
+      - name: 셸 스크립트 문법
+        run: git ls-files '*.sh' | xargs -n1 bash -n
