@@ -211,7 +211,7 @@ python3 eval/dhcp_join_table.py data/runs/*-dhcp_join_*
 sudo python3 env/rehearsal.py --set multi --repeat 5        # 4.4절 스위치 3대
 ```
 
-단위 테스트는 439개이며 모두 통과한다(1개는 환경에 따라 건너뜀).
+단위 테스트는 440개이며 모두 통과한다(1개는 환경에 따라 건너뜀).
 
 ## 9. 결론
 

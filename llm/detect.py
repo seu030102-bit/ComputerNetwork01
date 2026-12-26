@@ -241,6 +241,7 @@ class LlmDetector:
         self.client = client if client is not None else make_client()
         self.fallback = fallback
         self.dedup = Deduper()
+        self.llm_dedup = Deduper()       # 규칙 대체 경보와 따로 센다
         self.legit_dhcp = {h.mac.lower() for h in by_role("dhcp_server")}
         self.last_query: dict[tuple, float] = {}
         self._past: dict[tuple, deque] = {}
@@ -365,7 +366,11 @@ class LlmDetector:
             }, "source": "llm", "fallback": False, "brief": window_brief(feat)}
 
         if got["decision"] == "attack" and got["action"] == "block":
-            return {"alert": _alert_from(feat, got, "llm"), "unblock": None,
+            alert = _alert_from(feat, got, "llm")
+            who = alert["attacker"]["mac"] or alert["attacker"]["port"]
+            if not self.llm_dedup.allow((who, alert["attack"]), now):
+                return {**empty, "source": "llm"}        # 같은 공격을 창마다 다시 알리지 않는다
+            return {"alert": alert, "unblock": None,
                     "source": "llm", "fallback": False, "brief": window_brief(feat)}
 
         if rule_hit:

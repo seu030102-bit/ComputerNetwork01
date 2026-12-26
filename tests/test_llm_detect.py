@@ -106,6 +106,15 @@ class TestDetect(unittest.TestCase):
         self.assertEqual(out["alert"]["attack"], "arp_spoof")
         self.assertEqual(out["alert"]["attacker"]["mac"], "00:00:00:00:00:04")
 
+    def test_repeated_llm_alert_is_sent_once_per_10s(self):
+        det = LlmDetector(client=Fake({
+            "decision": "attack", "attack": "arp_spoof", "confidence": 0.93,
+            "action": "block", "target": {"mac": "00:00:00:00:00:04", "port": 4},
+            "reason": "게이트웨이 IP를 사칭",
+        }), fallback=False)
+        got = [bool(det.feed({**HOST, "ts": HOST["ts"] + dt})["alert"]) for dt in (0, 3, 6, 11)]
+        self.assertEqual(got, [True, False, False, True])
+
     def test_failed_llm_falls_back_to_rule(self):
         det = LlmDetector(client=Fake("not-json"), fallback=True)
         out = det.feed(HOST)
