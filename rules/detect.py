@@ -231,6 +231,9 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     http_req = int(r.get("http_req") or 0)
     if http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ):
         if dedup.allow(("http_flood", mac), r["ts"]):
+            if http_req * 2 >= tcp_syn:
+                # 차단되면 요청은 끊기고 SYN 재시도만 미러에 남는다. 같은 공격을 syn_flood로 또 알리지 않는다.
+                dedup.allow(("syn_flood", mac), r["ts"])
             return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
                        summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
                        evidence={"http_req": http_req, "tcp_syn": tcp_syn,
