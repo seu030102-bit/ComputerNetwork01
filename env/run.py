@@ -177,13 +177,19 @@ def configure_network(net, procs: list) -> None:
         shell=True))
 
 
+# 웹 가용성 측정 간격(초). 1초에 2번(0.5초)이면 한 서버로의 짧은 연결이 5초에 20개까지 쌓여
+# 저속 SYN flood 규칙(5초 18개, 소수 포트)을 측정기 스스로 건드린다. 1.5초로 늦춰 공격의 피해만 재게 한다.
+IMPACT_WEB_INTERVAL = 1.5
+
+
 def start_impact_probes(net, scn: Scenario, run_dir: Path, procs: list) -> None:
     """LAB_IMPACT=1이면 정상 기기 쪽에서 피해를 잰다 (eval/impact.py)."""
     out = run_dir / "impact.ndjson"
     for name in ("h1", "h2"):
         procs.append(net.get(name).popen(
             f"{_child_env()}python3 -m env.traffic.impact_probe web --host {name} --out {out} "
-            f"--target-ip {one('gateway').ip} --target-port {HTTP_PORT} --duration {scn.duration}",
+            f"--target-ip {one('gateway').ip} --target-port {HTTP_PORT} --duration {scn.duration} "
+            f"--interval {IMPACT_WEB_INTERVAL}",
             shell=True))
 
 
