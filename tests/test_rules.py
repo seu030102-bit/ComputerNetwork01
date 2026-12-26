@@ -132,6 +132,9 @@ class TestSegRules(unittest.TestCase):
     def test_slow_mac_flood_uses_5s_unique_mac_threshold(self):
         self.assertIsNone(seg_attack(seg(win=5, new_src_macs=39)))
         self.assertEqual(seg_attack(seg(win=5, new_src_macs=40)), "mac_flood")
+        # DHCP 고갈의 새 MAC은 5초 창에서 mac_flood로 세지 않는다 (공격 종류가 틀린 경보 방지)
+        self.assertIsNone(seg_attack(seg(win=5, new_src_macs=95, dhcp_chaddrs=95)))
+        self.assertEqual(seg_attack(seg(win=5, new_src_macs=95, dhcp_chaddrs=20)), "mac_flood")
 
     def test_slow_syn_flood_is_visible_in_5s_window(self):
         alert = detect._host_alert(host(win=5, tcp_syn=18, dst_ports=1), LEGIT,

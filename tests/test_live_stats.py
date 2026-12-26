@@ -72,5 +72,19 @@ class StatsTest(unittest.TestCase):
         self.assertFalse(curated_run_record(Path(*base, "20261224-152006", "20261224-152006-normal", "capture.pcap")))
 
 
+class TestQuietScene(unittest.TestCase):
+    def test_quiet_passes_only_without_block(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            self.assertFalse(metrics(run, "quiet")["ok"])          # 기록이 없으면 통과로 세지 않음
+            (run / "meta.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(metrics(run, "quiet")["ok"])
+            (run / "actions.jsonl").write_text(
+                json.dumps({"action": "block", "ok": True, "ts": 1.0}) + "\n", encoding="utf-8")
+            self.assertFalse(metrics(run, "quiet")["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -278,7 +278,9 @@ def _seg_alert(r: dict, dedup: Deduper):
 
     # R3: MAC 플러딩 (DHCP 고갈 신호가 없을 때만). 5초 창은 저속 공격을 보완한다.
     mac_flood = ((r.get("win") == 1 and new_macs >= MAC_FLOOD_NEW_MACS)
-                 or (r.get("win") == 5 and new_macs >= MAC_FLOOD_5S_NEW_MACS))
+                 # 5초 창에서는 DHCP를 요청한 새 MAC을 뺀다. 빼지 않으면 DHCP 고갈(R5)이
+                 # mac_flood 경보로도 나가 공격 종류가 틀린 경보가 된다.
+                 or (r.get("win") == 5 and new_macs - chaddrs >= MAC_FLOOD_5S_NEW_MACS))
     if mac_flood:
         key = ("mac_flood", r.get("sw"), r.get("port"))
         if dedup.allow(key, r["ts"]):

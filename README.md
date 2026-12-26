@@ -16,20 +16,22 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 4. 공격이 탐지되면 웹 기반 보안 플랫폼(대시보드)과 디스코드로 경보를 보내고, **SDN 컨트롤러(OS-Ken)가 공격자 포트를 자동으로 차단**합니다.
 5. 규칙, AI, 혼합 방식의 탐지율, 오탐률, 탐지 시간을 비교합니다.
 
-## 구현 현황 (2026-12-21 기준)
+## 구현 현황 (2026-12-26 기준)
 
-위 계획과 실제 구현이 다른 부분을 먼저 적습니다. 자세한 수치는 [최종 보고서](docs/final_report.md), 시연 순서는 [데모 대본](docs/demo.md)에 있습니다.
+위 계획과 실제 구현이 다른 부분을 먼저 적습니다. 자세한 수치는 [최종 보고서](docs/final_report_ko.md), 시연 순서는 [데모 대본](docs/demo.md)에 있습니다.
 
 | 항목 | 상태 |
 |---|---|
 | 공격 재현 | ARP 스푸핑, MAC 플러딩, 가짜 DHCP 서버, DHCP 고갈, 포트 스캔, SYN flood와 느린·섞인 회피 변형을 Mininet에서 구현해 13주차까지 146회 실험 |
 | DNS 스푸핑, HTTP 공격 | **구현하지 않음** (공격 스크립트 없음). 향후 과제 |
 | AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀 (`model/README.md`) |
-| 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 5.7절 |
+| 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 4.1절 |
 | 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |
 | 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 트래픽 그래프, 차단 해제 버튼, pcap 내려받기는 없음 |
-| 12월 23·24일 라이브 반복 | 저속·대체 공격자(h5) 장면 각 5회 통과, 정상 트래픽 약 59분(6회) 규칙 경보 0건. DHCP 저속 AI 차단 중앙값 1.73초 (`eval/results/w15/live_repeat_appendix.md`) |
-| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 ARP 스푸핑 라이브 1회에서 탐지·차단·해제를 확인했다 (`eval/results/w15/llm_live.md`). 기본 시연은 규칙 `--live`다 |
+| 최종 코드 재측정 (12/26) | 팀 PC에서 59개 장면 모두 통과: 기본·느린 공격 40/40, 후속 10/10, 정상 기기 동시 접속 9/9 (`eval/results/w15/live_repeat_20261226_stats.md`) |
+| 라이브 반복 | 기본·저속·대체 공격자(h5) 장면 각 5회 차단, 일반 정상 트래픽 약 59분(6회) 규칙 경보 0건 (`eval/results/w15/live_repeat_appendix.md`) |
+| 정상 기기 동시 접속 | 한 포트에 새 기기 10대까지 동시에 DHCP로 접속해도 막지 않음. 12월 24일 코드는 6대부터 막았음 (`eval/results/w15/dhcp_join.md`) |
+| LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 공격 7종을 1회씩 시험해 2종을 직접 탐지했다. 느리고 실패가 잦아 기본 시연은 규칙 `--live`다 (`eval/results/w15/llm_gemini_20261226.md`) |
 
 시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은
 `sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote`입니다 (먼저 `bash model/build_demo_model.sh`).

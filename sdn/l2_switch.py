@@ -43,6 +43,11 @@ from sdn.policy import (  # noqa: E402
 )
 
 
+# dhcp_starve 경보를 받고도 공격 포트를 못 가릴 때 다시 보는 시간.
+# 버려진 MAC이 되기까지 6초(portwatch.DHCP_ABANDON_SEC) + 저속 공격이 근거를 채울 여유
+PENDING_SEC = 10.0
+
+
 def _dhcp_message_type(pkt) -> int | None:
     """Return DHCP option 53 when a DHCP request/reply packet is present."""
     try:
@@ -93,6 +98,7 @@ class L2Switch(app_manager.OSKenApp):
         self._pre_ips = {}          # mac -> 그 MAC이 충돌을 낸 IP들 (해제 때 잘못 배운 표 정리)
         self._dedup = BlockDeduper()
         self.portwatch = PortWatch(known_macs=[h.mac for h in HOSTS])
+        self._pending: list[tuple[float, dict]] = []   # (기한, 포트를 기다리는 dhcp_starve 경보)
         self._pre_dedup = BlockDeduper()
         self._inbox = _default_inbox()
         self._actions_path = _default_actions()
@@ -176,8 +182,8 @@ class L2Switch(app_manager.OSKenApp):
 
         seen_at = time.time()
         self.portwatch.seen(seen_at, dp.id, in_port, src)
-        if dhcp_type == 1:  # DHCPDISCOVER
-            self.portwatch.seen_dhcp_discover(seen_at, dp.id, in_port, src)
+        if dhcp_type in (1, 3):  # DISCOVER, REQUEST (클라이언트가 보낸 것)
+            self.portwatch.seen_dhcp(seen_at, dp.id, in_port, src)
         self.mac_to_port.setdefault(dp.id, {})
         self.mac_to_port[dp.id][src] = in_port
 
@@ -316,10 +322,17 @@ class L2Switch(app_manager.OSKenApp):
             atk = alert.get("attacker") or {}
             dpid = int(atk["sw"][1:]) if str(atk.get("sw") or "").startswith("s")                 and str(atk["sw"])[1:].isdigit() else 1
             now = time.time()
-            port = (self.portwatch.suspect_dhcp(now, dpid)
-                    if alert.get("attack") == "dhcp_starve" else None)
+            starve = alert.get("attack") == "dhcp_starve"
+            port = self.portwatch.suspect_dhcp(now, dpid) if starve else None
             if port is None:
-                port = self.portwatch.suspect(now, dpid)
+                port = self.portwatch.suspect(now, dpid, skip_dhcp=starve)
+            if port is None and starve and atk.get("port") is None and not atk.get("mac"):
+                # 정상 기기의 재요청을 기다려야 구분된다 → 잠시 보류하고 _watch_inbox가 다시 본다
+                if not any(a is alert for _, a in self._pending):
+                    self._pending.append((now + PENDING_SEC, alert))
+                    self.logger.info("구간 경보 %s: 포트 근거를 최대 %.0f초 기다림",
+                                     alert.get("alert_id"), PENDING_SEC)
+                return None
             if port is None and atk.get("port") is None:
                 self.logger.warning("구간 경보 %s: 위조 MAC 집중 포트를 못 찾음",
                                     alert.get("alert_id"))
@@ -459,6 +472,23 @@ class L2Switch(app_manager.OSKenApp):
             out_port=ofp.OFPP_ANY, out_group=ofp.OFPG_ANY,
             match=parser.OFPMatch(**kw)))
 
+    def _retry_pending(self) -> None:
+        """보류한 DHCP 고갈 경보: 공격 포트가 드러나면 막고, 끝내 안 드러나면 막지 않는다."""
+        if not self._pending:
+            return
+        now, waiting = time.time(), self._pending
+        self._pending = []
+        for i, (until, alert) in enumerate(waiting):
+            port = self.portwatch.suspect_dhcp(now)
+            if port is not None:
+                self.block_from_alert(with_port(alert, port))
+                return              # 같은 공격의 나머지 보류 경보는 버린다
+            if now < until:
+                self._pending.append((until, alert))
+            else:
+                self.logger.info("구간 경보 %s: 공격 포트가 드러나지 않아 막지 않음",
+                                 alert.get("alert_id"))
+
     # ── inbox tail ─────────────────────────────────────────────
 
     def _watch_inbox(self) -> None:
@@ -469,6 +499,7 @@ class L2Switch(app_manager.OSKenApp):
         while not self._stop.is_set():
             try:
                 self._expire()
+                self._retry_pending()
                 offset, recs = read_new_records(path, offset)
                 for rec in recs:
                     if rec.get("cmd") == "unblock":

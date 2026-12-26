@@ -56,7 +56,7 @@ python3 -m unittest tests.test_llm_analyst        # API·네트워크 없이 통
 - 호출 경로(프롬프트·응답 검사·실패 시 대체)는 가짜 클라이언트로 시험했다.
 - 가짜 키로 실제 SDK 호출까지 가 보면 인증 오류가 나고 결과 파일은 쓰이지 않는다.
 - Claude 샘플 7건 실제 응답은 이 PC에서 키가 없어 미검증이다. `eval/results/w14/llm_demo.md`는 템플릿이다.
-- 실시간 `--llm` 실측은 `eval/results/w15/llm_live.md`에 있다. Gemini로 ARP 스푸핑 탐지·차단·해제를 1회 확인했다.
+- 실시간 `--llm` 실측은 `eval/results/w15/llm_live.md`에 있다. Gemini로 ARP 스푸핑 탐지·차단·해제를 1회 확인했다. 공격 7종 실측은 `eval/results/w15/llm_gemini_20261226.md`에 있다.
 
 ## 실시간 탐지 모드 (`llm/detect.py`)
 
@@ -77,6 +77,7 @@ sudo -E ./run_demo.sh arp_spoof_unblock --llm --controller=remote --no-model
 - LLM 입력에 `currently_blocked`를 넣는다. 차단 중이 아닌 대상의 해제 명령은 실행하지 않는다.
 - 차단된 대상의 조용한 창은 회복·해제 판단을 위해 `dns_resp` 창보다 먼저 본다.
 - 공격 신호가 남은 창에서는 LLM 해제 명령을 실행하지 않는다.
+- 해제는 `llm/release.py`가 한 번 더 확인한다. 창이 8초보다 오래됐거나, 막은 지 10초가 안 됐거나, 그 대상 또는 구간에 최근 10초 안에 공격 신호가 있으면 풀지 않는다. 이때는 LLM도 부르지 않는다. 시간은 `LLM_RELEASE_QUIET_SEC`로 바꾼다. 이유는 `eval/results/w15/llm_gemini_20261226.md`에 있다.
 - 실시간 실험은 호출이 많으므로 `LLM_MAX_CALLS`를 넉넉히 둔다. 기본 상한은 50이다.
 - `sudo`로 돌릴 때는 `-E`를 붙여 `GEMINI_API_KEY` 또는 `CURSOR_API_KEY`를 넘긴다. root로 돌리면 `/root/.gemini_key`를 읽는다.
 - 분석가(`analyst.py`)는 계속 설명·권고만 한다.

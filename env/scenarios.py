@@ -247,3 +247,12 @@ def get(name: str) -> Scenario:
     if name not in SCENARIOS:
         raise KeyError(f"없는 시나리오: {name}. 가능: {sorted(SCENARIOS)}")
     return SCENARIOS[name]
+
+# ── 정상 대조: 한 포트에서 새 기기 N대가 동시에 DHCP 접속 (공격 아님) ─────────
+# 경보·차단이 나오면 오탐이다. 학습·수집 목록(CORE, VARIANTS)에는 넣지 않는다.
+DHCP_JOIN = (1, 3, 6, 10)
+for _n_dev in DHCP_JOIN:
+    SCENARIOS[f"dhcp_join_{_n_dev}"] = Scenario(
+        name=f"dhcp_join_{_n_dev}", attack="normal", attacker="h2", target="dhcp",
+        module="env.traffic.dhcp_join", args=["--devices", str(_n_dev)], attack_dur=30.0,
+        params={"devices": _n_dev, "purpose": "false_positive_check"})

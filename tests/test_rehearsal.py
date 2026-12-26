@@ -77,6 +77,14 @@ class TestJudge(unittest.TestCase):
         self.assertFalse(r.ok)
         self.assertIn("공격 전 경보 1개", r.note)
 
+    def test_quiet_scene_passes_only_without_blocks(self):
+        r = judge("dhcp_join_6", "quiet", [], [], [], rule_alerts=[alert(101.0)])
+        self.assertTrue(r.ok)                       # 경보는 메모에만 남기고, 막지 않으면 통과
+        self.assertIn("경보 1건", r.note)
+        r = judge("dhcp_join_6", "quiet", [], [], [block(101.6, mac=None)], rule_alerts=[])
+        self.assertFalse(r.ok)
+        self.assertIn("차단 1건", r.note)
+
     def test_missing_label_fails(self):
         self.assertFalse(judge("arp_spoof", "block", [], [], []).ok)
 
@@ -84,7 +92,7 @@ class TestJudge(unittest.TestCase):
         for scenes in SETS.values():
             for name, expect, _ in scenes:
                 self.assertIn(name, SCENARIOS)
-                self.assertIn(expect, ("block", "evade", "ai"))
+                self.assertIn(expect, ("block", "evade", "ai", "quiet"))
         text = to_markdown([judge("port_scan_slow", "evade", LABELS, [], [])])
         self.assertIn("통과 1 / 1", text)
 
