@@ -69,6 +69,42 @@ class TestHostRules(unittest.TestCase):
     def test_many_ports_is_scan_not_flood(self):
         self.assertEqual(host_attack(host(tcp_syn=30, dst_ports=100)), "port_scan")
 
+    def test_slow_port_scan_accumulates_unique_ports_across_one_second_windows(self):
+        state = detect.SlowRuleState(window=60, unique_ports=40, min_syn=35)
+        dd = detect.Deduper()
+        alerts = []
+        for port in range(1, 41):
+            rec = host(ts=T + port, win=1, dst_ports=1, tcp_syn=1,
+                       dst_port_values=[port])
+            alert = detect._host_alert(rec, LEGIT, dd, state)
+            if alert:
+                alerts.append(alert)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["attack"], "port_scan")
+        self.assertEqual(alerts[0]["source"], "port_scan_slow")
+        self.assertEqual(alerts[0]["evidence"]["rolling_unique_dst_ports"], 40)
+
+    def test_slow_port_scan_requires_distinct_ports(self):
+        state = detect.SlowRuleState(window=60, unique_ports=40, min_syn=35)
+        dd = detect.Deduper()
+        for second in range(1, 61):
+            rec = host(ts=T + second, win=1, dst_ports=1, tcp_syn=1,
+                       dst_port_values=[443])
+            self.assertIsNone(detect._host_alert(rec, LEGIT, dd, state))
+
+    def test_slow_arp_spoof_accumulates_unsolicited_replies(self):
+        state = detect.SlowRuleState(arp_window=30, arp_replies=5)
+        dd = detect.Deduper()
+        alerts = []
+        for n in range(1, 6):
+            rec = host(ts=T + 5 * n, win=5, arp_rep_unsolicited=1)
+            alert = detect._host_alert(rec, LEGIT, dd, state)
+            if alert:
+                alerts.append(alert)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["attack"], "arp_spoof")
+        self.assertEqual(alerts[0]["source"], "arp_unsolicited_slow")
+
 
 class TestSegRules(unittest.TestCase):
     def test_mac_flood(self):
@@ -93,8 +129,21 @@ class TestSegRules(unittest.TestCase):
         rec = seg(dhcp_discover=27, dhcp_chaddrs=9, new_src_macs=20)
         self.assertEqual(seg_attack(rec), "dhcp_starve")
 
-    def test_seg_rules_use_1s_window_only(self):
-        self.assertIsNone(seg_attack(seg(win=5, new_src_macs=50, dhcp_discover=50)))
+    def test_slow_mac_flood_uses_5s_unique_mac_threshold(self):
+        self.assertIsNone(seg_attack(seg(win=5, new_src_macs=39)))
+        self.assertEqual(seg_attack(seg(win=5, new_src_macs=40)), "mac_flood")
+
+    def test_slow_syn_flood_is_visible_in_5s_window(self):
+        alert = detect._host_alert(host(win=5, tcp_syn=18, dst_ports=1), LEGIT,
+                                   detect.Deduper())
+        self.assertEqual(alert["attack"], "syn_flood")
+        self.assertEqual(alert["source"], "syn_flood_slow")
+
+    def test_slow_syn_flood_threshold_is_5s_only_and_quiet_below_threshold(self):
+        self.assertIsNone(detect._host_alert(
+            host(win=1, tcp_syn=18, dst_ports=1), LEGIT, detect.Deduper()))
+        self.assertIsNone(detect._host_alert(
+            host(win=5, tcp_syn=17, dst_ports=1), LEGIT, detect.Deduper()))
 
     def test_seg_alert_has_port_but_no_mac(self):
         a = detect._seg_alert(seg(new_src_macs=20), detect.Deduper())

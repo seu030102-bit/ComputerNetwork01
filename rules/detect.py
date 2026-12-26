@@ -7,11 +7,11 @@ alerts_rule.jsonl 을 만듭니다. 형식은 docs/data-format.md 2.4.
 
 규칙:
   R1 arp_conflict    : feat_host.arp_ip_conflicts > 0
-  R2 arp_unsolicited : feat_host.arp_rep_unsolicited ≥ 임계치 (5초창)
-  R3 mac_flood       : feat_seg.new_src_macs ≥ 임계치 (1초창), DHCP 신호 없을 때
+  R2 arp_unsolicited : 5초 기준 또는 30초 누적 미요청 ARP 응답
+  R3 mac_flood       : feat_seg.new_src_macs ≥ 임계치 (1초/5초창), DHCP 신호 없을 때
   R4 dhcp_rogue      : 정상 dhcp_servers가 아닌 MAC이 dhcp_offer/ack 전송
   R5 dhcp_starve     : feat_seg.dhcp_discover 또는 dhcp_chaddrs 급증 (1초창)
-  R6 port_scan       : feat_host.dst_ports ≥ 임계치
+  R6 port_scan       : feat_host.dst_ports ≥ 임계치 또는 60초 목적지 포트 누적
   R7 syn_flood       : feat_host.tcp_syn 높고 dst_ports 낮음
 
 같은 (공격자, 공격)은 10초에 한 번만 경보(data-format 2.4).
@@ -21,6 +21,7 @@ alerts_rule.jsonl 을 만듭니다. 형식은 docs/data-format.md 2.4.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict, deque
 import json
 import sys
 from pathlib import Path
@@ -39,6 +40,11 @@ PORT_SCAN_DST_PORTS = 40    # 정상 max 24, 스캔은 수백~1000
 PORT_SCAN_MIN_SYN = 15      # SYN flood 피해자(dst_ports↑·tcp_syn↓) 오탐 완화
 SYN_FLOOD_TCP_SYN = 25      # 정상 max 16, flood 공격자 p50≈32
 SYN_FLOOD_MAX_PORTS = 5     # 소수 포트로 SYN 폭주 (스캔과 구분)
+SYN_FLOOD_SLOW_TCP_SYN = 18 # 5초 창: 새 정상 대조 max 12, 저속 SYN 실측 min 21
+MAC_FLOOD_5S_NEW_MACS = 40  # 저속 플러딩: 5초 동안 새 출발지 MAC
+PORT_SCAN_SLOW_WINDOW_SEC = 60.0
+PORT_SCAN_SLOW_UNIQUE_PORTS = 40
+PORT_SCAN_SLOW_MIN_SYN = 35
 DEDUP_SEC = 10.0
 
 
@@ -53,6 +59,74 @@ class Deduper:
             return False
         self.last[key] = ts
         return True
+
+
+class SlowRuleState:
+    """짧은 창에서는 약하게 보이는 ARP·포트 스캔 신호를 누적한다."""
+
+    def __init__(self, window: float = PORT_SCAN_SLOW_WINDOW_SEC,
+                 unique_ports: int = PORT_SCAN_SLOW_UNIQUE_PORTS,
+                 min_syn: int = PORT_SCAN_SLOW_MIN_SYN,
+                 arp_window: float = 30.0, arp_replies: int = 5):
+        self.window = window
+        self.unique_ports = unique_ports
+        self.min_syn = min_syn
+        self._ports: dict[str, deque[tuple[float, set[int], int]]] = defaultdict(deque)
+        self.arp_window = arp_window
+        self.arp_replies = arp_replies
+        self._arp: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
+
+    @staticmethod
+    def _host_key(r: dict) -> str:
+        host = r.get("host") or {}
+        return str(host.get("mac") or host.get("ip") or "").lower()
+
+    def arp_evidence(self, r: dict) -> dict | None:
+        if r.get("win") != 5:
+            return None
+        key = self._host_key(r)
+        count = int(r.get("arp_rep_unsolicited") or 0)
+        if not key or count <= 0:
+            return None
+        ts = float(r["ts"])
+        q = self._arp[key]
+        q.append((ts, count))
+        while q and ts - q[0][0] > self.arp_window:
+            q.popleft()
+        total = sum(n for _, n in q)
+        if total < self.arp_replies:
+            return None
+        return {"rolling_window_s": self.arp_window,
+                "rolling_arp_rep_unsolicited": total,
+                "threshold_arp_rep_unsolicited": self.arp_replies}
+
+    def port_scan_evidence(self, r: dict) -> dict | None:
+        if r.get("win") != 1:
+            return None
+        key = self._host_key(r)
+        if not key:
+            return None
+        try:
+            ports = {int(p) for p in r.get("dst_port_values", []) if 1 <= int(p) <= 65535}
+        except (TypeError, ValueError):
+            ports = set()
+        if not ports:
+            return None
+
+        ts = float(r["ts"])
+        q = self._ports[key]
+        q.append((ts, ports, int(r.get("tcp_syn") or 0)))
+        while q and ts - q[0][0] > self.window:
+            q.popleft()
+        observed = set().union(*(entry[1] for entry in q)) if q else set()
+        syns = sum(entry[2] for entry in q)
+        if len(observed) < self.unique_ports or syns < self.min_syn:
+            return None
+        return {"rolling_window_s": self.window,
+                "rolling_unique_dst_ports": len(observed),
+                "rolling_tcp_syn": syns,
+                "threshold_unique_ports": self.unique_ports,
+                "threshold_tcp_syn": self.min_syn}
 
 
 def _load_meta(run_dir: Path) -> dict:
@@ -76,13 +150,14 @@ def detect(run_dir: Path) -> None:
     legit_dhcp = {m.lower() for m in (meta.get("dhcp_servers") or [])}
 
     dedup = Deduper()
+    slow_state = SlowRuleState()
     n = 0
     out = run_dir / "alerts_rule.jsonl"
     with open(out, "w", encoding="utf-8") as fh:
         for r in feats:
             alert = None
             if r["type"] == "feat_host":
-                alert = _host_alert(r, legit_dhcp, dedup)
+                alert = _host_alert(r, legit_dhcp, dedup, slow_state)
             elif r["type"] == "feat_seg":
                 alert = _seg_alert(r, dedup)
             if alert:
@@ -91,7 +166,8 @@ def detect(run_dir: Path) -> None:
     print(f"[detect] {out.name}: 경보 {n}개")
 
 
-def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper):
+def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
+                slow_state: SlowRuleState | None = None):
     host = r["host"]
     mac = (host.get("mac") or "").lower()
 
@@ -111,6 +187,15 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper):
                        summary=f"{mac}가 요청 없는 ARP 응답을 "
                                f"{r['arp_rep_unsolicited']}회 전송",
                        evidence={"arp_rep_unsolicited": r["arp_rep_unsolicited"]})
+
+    # R2b: 저속 ARP 응답 (5초 특징 창을 30초 동안 누적)
+    if slow_state is not None:
+        evidence = slow_state.arp_evidence(r)
+        if evidence and dedup.allow(("arp_spoof", mac), r["ts"]):
+            return _mk(r, host, "arp_unsolicited_slow", attack="arp_spoof", score=0.9,
+                       summary=f"{mac}가 {evidence['rolling_window_s']:.0f}초 동안 "
+                               f"요청 없는 ARP 응답 {evidence['rolling_arp_rep_unsolicited']}회 전송",
+                       evidence=evidence)
 
     # R4: 가짜 DHCP 서버 (정상 목록에 없는 MAC이 OFFER/ACK)
     offers = int(r.get("dhcp_offer") or 0) + int(r.get("dhcp_ack") or 0)
@@ -143,6 +228,29 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper):
                        evidence={"tcp_syn": tcp_syn, "dst_ports": dst_ports,
                                  "dst_ips": r.get("dst_ips", 0)})
 
+    # R7b: 저속 SYN flood. 5초 창에서 기존 단일창 기준(25)을 넘지 않는
+    # 공격을 검증된 정상 대조와 분리한다. 큰 임계치는 기존 R7이 담당한다.
+    if (r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
+            and dst_ports <= SYN_FLOOD_MAX_PORTS):
+        if dedup.allow(("syn_flood", mac), r["ts"]):
+            return _mk(r, host, "syn_flood_slow", attack="syn_flood", score=0.9,
+                       summary=f"{mac}가 5초 동안 SYN {tcp_syn}개 "
+                               f"(포트 {dst_ports}개) 전송",
+                       evidence={"window_s": 5, "tcp_syn": tcp_syn,
+                                 "threshold_tcp_syn": SYN_FLOOD_SLOW_TCP_SYN,
+                                 "dst_ports": dst_ports,
+                                 "dst_ips": r.get("dst_ips", 0)})
+
+    # R6b: 저속 포트 스캔 (1초 창의 실제 목적지 포트 집합을 60초까지 누적)
+    if slow_state is not None:
+        evidence = slow_state.port_scan_evidence(r)
+        slow_key = mac or str(host.get("ip") or "")
+        if evidence and dedup.allow(("port_scan", slow_key), r["ts"]):
+            return _mk(r, host, "port_scan_slow", attack="port_scan", score=0.9,
+                       summary=f"{mac}가 {evidence['rolling_window_s']:.0f}초 동안 "
+                               f"서로 다른 목적지 포트 {evidence['rolling_unique_dst_ports']}개를 탐색",
+                       evidence=evidence)
+
     return None
 
 
@@ -152,7 +260,7 @@ def _seg_alert(r: dict, dedup: Deduper):
     chaddrs = int(r.get("dhcp_chaddrs") or 0)
     new_macs = int(r.get("new_src_macs") or 0)
 
-    # R5: DHCP 고갈 (가짜 chaddr DISCOVER 폭주) — MAC 플러딩보다 먼저
+    # R5: DHCP 고갈 (가짜 chaddr DISCOVER 폭주) — MAC 플러딩보다 먼저.
     if (r.get("win") == 1
             and (discover >= DHCP_STARVE_DISCOVER
                  or chaddrs >= DHCP_STARVE_CHADDRS)):
@@ -168,8 +276,10 @@ def _seg_alert(r: dict, dedup: Deduper):
         # 같은 공격이 10초 뒤 mac_flood 경보로 한 번 더 나가 오탐이 된다.
         return None
 
-    # R3: MAC 플러딩 (DHCP 고갈 신호가 없을 때만)
-    if r.get("win") == 1 and new_macs >= MAC_FLOOD_NEW_MACS:
+    # R3: MAC 플러딩 (DHCP 고갈 신호가 없을 때만). 5초 창은 저속 공격을 보완한다.
+    mac_flood = ((r.get("win") == 1 and new_macs >= MAC_FLOOD_NEW_MACS)
+                 or (r.get("win") == 5 and new_macs >= MAC_FLOOD_5S_NEW_MACS))
+    if mac_flood:
         key = ("mac_flood", r.get("sw"), r.get("port"))
         if dedup.allow(key, r["ts"]):
             return _mk(r, seg, "mac_flood", attack="mac_flood", score=1.0,

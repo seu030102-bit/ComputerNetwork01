@@ -83,9 +83,11 @@ SCENARIOS: dict[str, Scenario] = {
     "port_scan_slow": Scenario(
         name="port_scan_slow", attack="port_scan", attacker="h4", target="h1",
         module="env.attacks.port_scan",
-        args=["--target-ip", "10.0.0.1", "--ports", "1-200", "--evasive"],
+        args=["--target-ip", "10.0.0.1", "--ports", "1-200", "--no-nmap",
+              "--evasive", "--interval", "0.5"],
         evasive=True, attack_dur=60.0,
-        params={"tool": "nmap", "ports": "1-200", "evasion": "slow-timing"},
+        params={"tool": "scapy", "ports": "1-200", "interval_s": 0.5,
+                "evasion": "slow-timing"},
     ),
     # SYN flood: h4가 가짜 출발지 IP로 h1의 80포트에 SYN을 대량 전송
     "syn_flood": Scenario(
@@ -180,6 +182,8 @@ _variant("arp_spoof", "arp_spoof_h2", set_args={"--victim-ip": "10.0.0.2"}, targ
 _variant("arp_spoof", "arp_spoof_unblock", cooldown=25.0,
          params={"cooldown_s": 25, "purpose": "llm_unblock_check"})
 _variant("arp_spoof", "arp_spoof_h3", set_args={"--victim-ip": "10.0.0.3"}, target="h3")
+_variant("arp_spoof", "arp_spoof_h5", attacker="h5",
+         params={"attacker_host": "h5"})
 _variant("arp_spoof_slow", "arp_spoof_slow_h2",
          set_args={"--victim-ip": "10.0.0.2"}, target="h2")
 
@@ -198,6 +202,8 @@ _variant("dhcp_starve", "dhcp_starve_mid", set_args={"--rate": 5},
          params={"rate_pps": 5})
 _variant("dhcp_starve", "dhcp_starve_fast", set_args={"--rate": 100},
          params={"rate_pps": 100}, attack_dur=20.0)
+_variant("dhcp_starve", "dhcp_starve_h5", attacker="h5",
+         params={"attacker_host": "h5"})
 
 # ── 가짜 DHCP 서버: OFFER 간격 ─────────────────────────────────
 _variant("dhcp_rogue", "dhcp_rogue_slow", set_args={"--offer-interval": 10},

@@ -43,6 +43,31 @@ from sdn.policy import (  # noqa: E402
 )
 
 
+def _dhcp_message_type(pkt) -> int | None:
+    """Return DHCP option 53 when a DHCP request/reply packet is present."""
+    try:
+        ip_p = pkt.get_protocol(ipv4.ipv4)
+        udp_p = pkt.get_protocol(udp.udp)
+        dhcp_p = pkt.get_protocol(dhcp_mod.dhcp)
+        if not (ip_p and udp_p and dhcp_p):
+            return None
+        if udp_p.src_port not in (67, 68) and udp_p.dst_port not in (67, 68):
+            return None
+        opts = getattr(getattr(dhcp_p, "options", None), "option_list", None) or []
+        for opt in opts:
+            if getattr(opt, "tag", None) not in (53, getattr(dhcp_mod, "DHCP_MESSAGE_TYPE_OPT", 53)):
+                continue
+            value = getattr(opt, "value", None)
+            if isinstance(value, (bytes, bytearray)) and value:
+                return int(value[0])
+            if isinstance(value, int):
+                return value
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def _default_inbox() -> Path:
     return Path(os.environ.get("SDN_INBOX", str(ROOT / "data" / "sdn" / "inbox.jsonl")))
 
@@ -143,12 +168,16 @@ class L2Switch(app_manager.OSKenApp):
             return
 
         # ★ 사전 차단: DHCP 학습 + 충돌 ARP drop
-        if self._handle_dhcp(pkt, src, in_port):
+        dhcp_type = _dhcp_message_type(pkt)
+        if self._handle_dhcp(pkt, src, in_port, dhcp_type):
             pass  # 학습만, 포워딩은 계속
         if self._handle_arp_pre_drop(dp, pkt, src, in_port):
             return  # 패킷 버림
 
-        self.portwatch.seen(time.time(), dp.id, in_port, src)
+        seen_at = time.time()
+        self.portwatch.seen(seen_at, dp.id, in_port, src)
+        if dhcp_type == 1:  # DHCPDISCOVER
+            self.portwatch.seen_dhcp_discover(seen_at, dp.id, in_port, src)
         self.mac_to_port.setdefault(dp.id, {})
         self.mac_to_port[dp.id][src] = in_port
 
@@ -182,7 +211,8 @@ class L2Switch(app_manager.OSKenApp):
 
     # ── ★ 사전 차단 ────────────────────────────────────────────
 
-    def _handle_dhcp(self, pkt, src_mac: str, in_port: int) -> bool:
+    def _handle_dhcp(self, pkt, src_mac: str, in_port: int,
+                     msg_type: int | None = None) -> bool:
         """DHCP ACK면 대응표 갱신. 처리했으면 True. 파싱 실패는 무시."""
         try:
             ip_p = pkt.get_protocol(ipv4.ipv4)
@@ -195,17 +225,7 @@ class L2Switch(app_manager.OSKenApp):
             # 서버 MAC이 legit 목록에 있을 때만 ACK 신뢰
             if self._dhcp_servers and src_mac.lower() not in self._dhcp_servers:
                 return False
-            msg_type = None
-            opts = getattr(getattr(dhcp_p, "options", None), "option_list", None) or []
-            for opt in opts:
-                tag = getattr(opt, "tag", None)
-                if tag in (53, getattr(dhcp_mod, "DHCP_MESSAGE_TYPE_OPT", 53)):
-                    val = getattr(opt, "value", None)
-                    if isinstance(val, (bytes, bytearray)) and val:
-                        msg_type = val[0]
-                    elif isinstance(val, int):
-                        msg_type = val
-                    break
+            msg_type = _dhcp_message_type(pkt) if msg_type is None else msg_type
             if msg_type != 5:  # ACK
                 return False
             yi = getattr(dhcp_p, "yiaddr", None) or "0.0.0.0"
@@ -295,7 +315,11 @@ class L2Switch(app_manager.OSKenApp):
             # 구간 경보는 포트가 비어 있다 → packet_in으로 본 실제 입구 포트로 채움
             atk = alert.get("attacker") or {}
             dpid = int(atk["sw"][1:]) if str(atk.get("sw") or "").startswith("s")                 and str(atk["sw"])[1:].isdigit() else 1
-            port = self.portwatch.suspect(time.time(), dpid)
+            now = time.time()
+            port = (self.portwatch.suspect_dhcp(now, dpid)
+                    if alert.get("attack") == "dhcp_starve" else None)
+            if port is None:
+                port = self.portwatch.suspect(now, dpid)
             if port is None and atk.get("port") is None:
                 self.logger.warning("구간 경보 %s: 위조 MAC 집중 포트를 못 찾음",
                                     alert.get("alert_id"))

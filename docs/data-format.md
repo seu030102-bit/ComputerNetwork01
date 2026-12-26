@@ -111,6 +111,7 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `icmp_unreach_in` | 정수 | 받은 ICMP 도달 불가 |
 | `dst_ips` | 정수 | 보낸 패킷의 서로 다른 목적지 IP 수 |
 | `dst_ports` | 정수 | 보낸 TCP/UDP의 서로 다른 목적지 포트 수 |
+| `dst_port_values` | 정수 배열 | 그 창에서 사용한 서로 다른 TCP/UDP 목적지 포트 번호. 1초 창을 이어 보는 저속 포트 스캔 규칙에서 창 사이 중복을 제거할 때 쓴다. 이전 버전 기록에는 이 필드가 없을 수 있다. |
 | `top_dst_share` | 실수 0~1 | 가장 많이 보낸 목적지 IP의 패킷 비율 |
 | `dns_resp` | 정수 | 보낸 DNS 응답 (DNS 스푸핑용) |
 | `extra` | 객체 | 모델 전용 특징 (예: Kitsune AfterImage 값) |
@@ -232,7 +233,7 @@ data/runs/<run_id>/            run_id = YYYYMMDD-HHMMSS-<시나리오>  예: 202
 }
 ```
 
-`hosts`의 `role`이 `attacker`인 호스트가 정답 공격자입니다. `dhcp_servers`는 정상 DHCP 서버 목록이며, 가짜 DHCP 판정과 사전 차단에 씁니다.
+`hosts`의 `role`이 `attacker` 또는 `attacker_alt`인 호스트가 정답 공격자입니다. `dhcp_servers`는 정상 DHCP 서버 목록이며, 가짜 DHCP 판정과 사전 차단에 씁니다.
 
 ---
 

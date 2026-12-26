@@ -6,9 +6,13 @@
 
     python3 env/rehearsal.py --list              # 장면만 보기 (root 불필요)
     sudo python3 env/rehearsal.py                # 발표용 장면
-    sudo python3 env/rehearsal.py --set all      # 공격 6종 전부 + 회피 장면
+    sudo python3 env/rehearsal.py --set all      # 기본 공격과 느린 MAC/포트 스캔
     sudo python3 env/rehearsal.py --repeat 3     # 같은 묶음을 3번 (흔들리는 장면 찾기)
-    sudo python3 env/rehearsal.py --set ai       # AI 장면 (먼저 bash model/build_demo_model.sh)
+    python3 -m venv .venv-model
+    .venv-model/bin/python -m pip install -r model/requirements-demo.txt
+    PYTHON=.venv-model/bin/python bash model/build_demo_model.sh
+    sudo python3 env/rehearsal.py --set slow --repeat 5  # 느린 공격 5종 + AI 대조 장면
+    sudo python3 env/rehearsal.py --set followup --repeat 5  # 앞서 실패한 AI·SYN 장면 재시험
 
 판정
   block  : 공격 시작 뒤 경보가 나고, 차단(ok=true)이 설치되어야 통과
@@ -39,10 +43,26 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("arp_spoof", "block", "게이트웨이 사칭을 탐지하고 공격자 포트를 차단"),
         ("dhcp_rogue", "block", "가짜 DHCP 서버를 탐지하고 차단"),
         ("syn_flood", "block", "SYN flood를 탐지하고 차단"),
-        ("port_scan_slow", "evade", "느린 스캔은 규칙을 피함 → AI 비교가 필요한 이유"),
+        ("port_scan_slow", "block", "느린 스캔의 누적 탐지와 차단"),
     ],
     "ai": [
         ("dhcp_starve_slow", "ai", "느린 DHCP 고갈은 규칙이 놓침 → 실시간 AI가 탐지하고 공격자 포트를 차단"),
+    ],
+    "followup": [
+        ("dhcp_starve_slow", "ai", "모델 준비 후 저속 DHCP 고갈 AI 탐지·차단 재시험"),
+        ("syn_flood_slow", "block", "5초 저속 SYN 규칙 탐지·차단 재시험"),
+    ],
+    "alternate": [
+        ("arp_spoof_h5", "block", "두 번째 공격자 호스트 h5에서 ARP 스푸핑 탐지·차단"),
+        ("dhcp_starve_h5", "block", "두 번째 공격자 호스트 h5에서 DHCP 고갈 탐지·차단"),
+    ],
+    "slow": [
+        ("arp_spoof_slow", "block", "저속 ARP 스푸핑의 누적 탐지와 차단"),
+        ("mac_flood_slow", "block", "저속 MAC 플러딩의 5초 창 탐지와 차단"),
+        ("dhcp_starve_slow", "ai", "저속 DHCP 고갈은 규칙이 놓치고 로컬 AI가 탐지"),
+        ("dhcp_rogue_slow", "block", "저속 가짜 DHCP의 탐지와 차단"),
+        ("port_scan_slow", "block", "저속 포트 스캔의 누적 탐지와 차단"),
+        ("syn_flood_slow", "block", "저속 SYN flood의 5초 창 탐지와 차단"),
     ],
     "all": [
         ("arp_spoof", "block", "ARP 스푸핑"),
@@ -51,8 +71,8 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("dhcp_rogue", "block", "가짜 DHCP"),
         ("port_scan", "block", "포트 스캔"),
         ("syn_flood", "block", "SYN flood"),
-        ("port_scan_slow", "evade", "느린 포트 스캔"),
-        ("mac_flood_slow", "evade", "느린 MAC 플러딩"),
+        ("port_scan_slow", "block", "느린 포트 스캔의 누적 탐지와 차단"),
+        ("mac_flood_slow", "block", "느린 MAC 플러딩의 5초 창 탐지와 차단"),
     ],
 }
 

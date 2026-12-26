@@ -18,10 +18,10 @@
 #   --live                 실험 중 실시간 캡처·규칙 판정 (+remote면 실시간 차단)
 #   --no-model             AI 추론(model/infer.py) 생략
 #   --ai                   실험 중 실시간 AI 판정(model/live_infer.py)도 함께 돌림 (--live 자동 포함).
-#                          규칙이 놓치는 공격을 AI가 잡는 장면용. 모델은 bash model/build_demo_model.sh 로 만듦
+#                          규칙이 놓치는 공격을 AI가 잡는 장면용. 모델 생성은 model/README.md 참고
 #   --llm                  실험 중 LLM이 특징을 보고 탐지·차단·해제를 결정 (--live 자동 포함).
 #                          호출 실패 시 규칙 탐지로 대체. --ai 와는 같이 쓰지 않음
-#                          (AI_MODEL, AI_THRESHOLDS 환경변수로 바꿀 수 있음)
+#                          (.venv-model/bin/python 자동 사용; AI_PYTHON, AI_MODEL, AI_THRESHOLDS로 변경 가능)
 #   --quiet                진행 메시지 생략, 마지막 요약만 출력
 #
 # 예:
@@ -43,6 +43,12 @@ AI=0
 LLM=0
 AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
 AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
+if [ -x ".venv-model/bin/python" ]; then
+  DEFAULT_AI_PYTHON=".venv-model/bin/python"
+else
+  DEFAULT_AI_PYTHON="python3"
+fi
+AI_PYTHON="${AI_PYTHON:-$DEFAULT_AI_PYTHON}"
 
 for a in "$@"; do
   case "$a" in
@@ -69,7 +75,18 @@ if [ "$AI" -eq 1 ]; then
     echo "--ai 와 --no-model 은 같이 쓸 수 없습니다." >&2; exit 2
   fi
   if [ ! -f "$AI_MODEL" ]; then
-    echo "AI 모델 없음: $AI_MODEL — bash model/build_demo_model.sh 로 먼저 만드세요." >&2; exit 1
+    echo "AI 모델 없음: $AI_MODEL — model/README.md의 1.7.2 가상환경에서 먼저 만드세요." >&2; exit 1
+  fi
+  if ! command -v "$AI_PYTHON" >/dev/null 2>&1; then
+    echo "AI Python 실행기를 찾을 수 없습니다: $AI_PYTHON" >&2; exit 1
+  fi
+  if ! AI_SKLEARN_VERSION="$("$AI_PYTHON" -c 'import sklearn; print(sklearn.__version__)' 2>/dev/null)"; then
+    AI_SKLEARN_VERSION="(scikit-learn 없음)"
+  fi
+  if [ "$AI_SKLEARN_VERSION" != "1.7.2" ]; then
+    echo "AI 모델 실행에는 scikit-learn 1.7.2가 필요합니다. $AI_PYTHON: $AI_SKLEARN_VERSION" >&2
+    echo "model/README.md의 .venv-model을 만들거나 AI_PYTHON으로 올바른 실행기를 지정하세요." >&2
+    exit 1
   fi
 fi
 
@@ -158,7 +175,7 @@ if [ "$AI" -eq 1 ]; then
   [ "$CONTROLLER" = "remote" ] && AI_ARGS+=(--inbox /tmp/run_demo_sdn_inbox.jsonl \
     --actions /tmp/run_demo_sdn_actions.jsonl)
   log "[demo] 실시간 AI 판정 대기 시작 (model/live_infer.py, 모델: $AI_MODEL, 로그: $AI_LOG)"
-  python3 model/live_infer.py "${AI_ARGS[@]}" >"$AI_LOG" 2>&1 &
+  "$AI_PYTHON" model/live_infer.py "${AI_ARGS[@]}" >"$AI_LOG" 2>&1 &
   AI_PID=$!
 fi
 

@@ -1,5 +1,7 @@
 # AI-Based LAN Security Platform: Final Report
 
+> Historical English version, dated 2026-12-09. For the current consolidated results, scope, and LLM status, use [`final_report_ko.md`](final_report_ko.md).
+
 **Course**: Computer Networks, Korea University Sejong  
 **Team**: Five Guys  
 **Date**: 2026-12-09
@@ -101,8 +103,9 @@ runs only (all six are 0.95 in `model/thresholds.json`). Training uses lab traff
 the public Kitsune capture serves as an external check. `model/live_infer.py` applies the
 model to the live feature stream during an experiment, and `run_demo.sh --ai` sends its
 alerts to the SDN controller through the same inbox as the rule alerts.
-`bash model/build_demo_model.sh` rebuilds the model and checks the thresholds against the
-repository.
+`model/build_demo_model.sh` rebuilds the model and checks the thresholds against the
+repository. Use the pinned environment in `model/README.md` when the system scikit-learn
+does not match the required 1.7.2 release.
 
 <!-- source: model/README.md, PR #18 (merged) -->
 
@@ -460,7 +463,9 @@ python3 eval/response_time.py data/w13_runs/*/ --out eval/results/w15
 python3 -m unittest discover -s tests
 
 # 7. Final model and the AI demo scene (weeks 14-15)
-bash model/build_demo_model.sh        # → model/rf_w14_seen.joblib (thresholds checked)
+python3 -m venv .venv-model
+.venv-model/bin/python -m pip install -r model/requirements-demo.txt
+PYTHON=.venv-model/bin/python bash model/build_demo_model.sh  # → model/rf_w14_seen.joblib
 sudo ./run_demo.sh dhcp_starve_slow --ai --controller=remote
 sudo python3 env/rehearsal.py --set ai --repeat 3
 ```

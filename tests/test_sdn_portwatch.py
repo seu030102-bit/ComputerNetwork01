@@ -63,6 +63,26 @@ class TestPortWatch(unittest.TestCase):
             w.seen(100.0, 2, 4, fake(i))
         self.assertIsNone(w.suspect(101.0, dpid=1))
 
+    def test_two_distinct_dhcp_discover_macs_identify_port(self):
+        w = PortWatch(KNOWN)
+        w.seen_dhcp_discover(100.0, 1, 4, fake(1))
+        w.seen_dhcp_discover(101.0, 1, 4, fake(2))
+        self.assertEqual(w.suspect_dhcp(101.0), 4)
+        # The faster DHCP-specific signal does not relax generic port watching.
+        self.assertIsNone(w.suspect(101.0))
+
+    def test_dhcp_retransmit_same_mac_does_not_identify_port(self):
+        w = PortWatch(KNOWN)
+        w.seen_dhcp_discover(100.0, 1, 4, fake(1))
+        w.seen_dhcp_discover(101.0, 1, 4, fake(1))
+        self.assertIsNone(w.suspect_dhcp(101.0))
+
+    def test_dhcp_discover_mac_spread_across_ports_does_not_identify_port(self):
+        w = PortWatch(KNOWN)
+        w.seen_dhcp_discover(100.0, 1, 3, fake(1))
+        w.seen_dhcp_discover(101.0, 1, 4, fake(2))
+        self.assertIsNone(w.suspect_dhcp(101.0))
+
 
 class TestWithPort(unittest.TestCase):
     def test_fill_makes_blockable(self):

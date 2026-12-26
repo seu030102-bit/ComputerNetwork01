@@ -52,6 +52,7 @@ _COUNTS_SEG = [
     "pkts", "bytes", "src_macs", "new_src_macs", "dhcp_discover",
     "dhcp_chaddrs", "dhcp_offer", "dhcp_servers", "arp_rep", "tcp_syn",
 ]
+OPTIONAL_FIELDS = {("feat_host", "dst_port_values")}  # added after earlier run records
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "label": {
@@ -61,6 +62,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "feat_host": {
         "win": int, "host": _ENDPOINT, "top_dst_share": NUM, "extra": dict,
+        "dst_port_values": list,
         **{k: int for k in _COUNTS_HOST},
     },
     "feat_seg": {
@@ -99,6 +101,7 @@ def make(rtype: str, ts: float | None = None, **fields: Any) -> dict:
             fields.setdefault(k, 0)
         if rtype == "feat_host":
             fields.setdefault("top_dst_share", 0.0)
+            fields.setdefault("dst_port_values", [])
     rec = {"v": VERSION, "type": rtype, "ts": now() if ts is None else ts, **fields}
     errors = validate(rec)
     if errors:
@@ -168,6 +171,8 @@ def validate(rec: Any) -> list[str]:
 
     for name, spec in SCHEMAS[rtype].items():
         if name not in rec:
+            if (rtype, name) in OPTIONAL_FIELDS:
+                continue
             errs.append(f"{name}: 없음")
             continue
         val = rec[name]
@@ -195,6 +200,13 @@ def validate(rec: Any) -> list[str]:
     if rtype == "feat_host" and isinstance(rec.get("top_dst_share"), NUM):
         if not 0 <= rec["top_dst_share"] <= 1:
             errs.append("top_dst_share: 0~1")
+    if rtype == "feat_host" and "dst_port_values" in rec:
+        ports = rec["dst_port_values"]
+        if (not isinstance(ports, list)
+                or any(type(port) is not int or not 1 <= port <= 65535 for port in ports)):
+            errs.append("dst_port_values: 1~65535 정수 배열이어야 함")
+        elif ports != sorted(set(ports)):
+            errs.append("dst_port_values: 중복 없이 오름차순이어야 함")
     if rtype == "label":
         if rec.get("attack") == "normal":
             errs.append("attack: label에는 normal을 쓰지 않음")

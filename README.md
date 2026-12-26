@@ -28,6 +28,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 5.7절 |
 | 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |
 | 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 트래픽 그래프, 차단 해제 버튼, pcap 내려받기는 없음 |
+| 12월 23·24일 라이브 반복 | 저속·대체 공격자(h5) 장면 각 5회 통과, 정상 트래픽 약 59분(6회) 규칙 경보 0건. DHCP 저속 AI 차단 중앙값 1.73초 (`eval/results/w15/live_repeat_appendix.md`) |
 | LLM 실시간 탐지 | `--llm`에서 특징 창을 LLM이 보고 차단·해제를 요청한다. Gemini로 ARP 스푸핑 라이브 1회에서 탐지·차단·해제를 확인했다 (`eval/results/w15/llm_live.md`). 기본 시연은 규칙 `--live`다 |
 
 시연은 `sudo ./run_demo.sh arp_spoof --live --controller=remote`로 하고, 규칙이 놓치는 공격을 AI가 잡는 장면은

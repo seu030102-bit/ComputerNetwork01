@@ -35,7 +35,7 @@ def run_nmap(target_ip: str, ports: str, duration: float, evasive: bool) -> None
 
 
 def run_scapy(iface: str, target_ip: str, ports: str, duration: float,
-              evasive: bool) -> None:
+              evasive: bool, interval: float = 0.3) -> None:
     from scapy.all import IP, TCP, sr1  # noqa: F401
     lo, _, hi = ports.partition("-")
     lo, hi = int(lo), int(hi) if hi else int(lo)
@@ -52,7 +52,7 @@ def run_scapy(iface: str, target_ip: str, ports: str, duration: float,
         sr1(pkt, timeout=0.3, verbose=False, iface=iface)
         sent += 1
         if evasive:
-            time.sleep(0.3)
+            time.sleep(max(0.0, interval))
     print(f"port_scan(scapy) 끝: {sent}개 포트 탐색 (target={target_ip})")
 
 
@@ -66,12 +66,14 @@ def main() -> None:
     p.add_argument("--duration", type=float, default=30.0)
     p.add_argument("--no-nmap", action="store_true", help="scapy로 대체 실행")
     p.add_argument("--evasive", action="store_true", help="느리게/순서를 흩어서 스캔")
+    p.add_argument("--interval", type=float, default=0.3,
+                   help="--evasive Scapy 스캔의 프로브 간 추가 대기(초)")
     a = p.parse_args()
 
     if not a.no_nmap and shutil.which("nmap"):
         run_nmap(a.target_ip, a.ports, a.duration, a.evasive)
     else:
-        run_scapy(a.iface, a.target_ip, a.ports, a.duration, a.evasive)
+        run_scapy(a.iface, a.target_ip, a.ports, a.duration, a.evasive, a.interval)
 
 
 if __name__ == "__main__":

@@ -18,14 +18,15 @@ python3 eval/evaluate.py --all
 | 규칙 | 조건 | 판정 |
 |---|---|---|
 | `arp_conflict` | `feat_host.arp_ip_conflicts > 0` | ARP 스푸핑 |
-| `arp_unsolicited` | `arp_rep_unsolicited ≥ 5` (5초창) | ARP 스푸핑 |
-| `mac_flood` | `new_src_macs ≥ 15` (1초창), DHCP 신호 없을 때 | MAC 플러딩 |
+| `arp_unsolicited` | 5초 창에서 `arp_rep_unsolicited ≥ 5`, 또는 30초 누적 5회 이상 | ARP 스푸핑 |
+| `mac_flood` | `new_src_macs ≥ 15` (1초창) 또는 40 (5초창), DHCP 신호 없을 때 | MAC 플러딩 |
 | `dhcp_rogue` | 정상 `meta.dhcp_servers` 밖 MAC이 `dhcp_offer`/`dhcp_ack` | 가짜 DHCP |
 | `dhcp_starve` | `dhcp_discover ≥ 15` 또는 `dhcp_chaddrs ≥ 5` (1초창) | DHCP 고갈 |
-| `port_scan` | `dst_ports ≥ 40` 이고 `tcp_syn ≥ 15` | 포트 스캔 |
-| `syn_flood` | `tcp_syn ≥ 25` 이고 `dst_ports ≤ 5` | SYN flood |
+| `port_scan` | `dst_ports ≥ 40` 이고 `tcp_syn ≥ 15`, 또는 60초 안에 서로 다른 포트 40개와 SYN 35개 이상 | 포트 스캔 |
+| `syn_flood` | `tcp_syn ≥ 25` 이고 `dst_ports ≤ 5`; 5초 창에서는 `tcp_syn ≥ 18` 이고 `dst_ports ≤ 5` | SYN flood |
 
-- 임계치는 `detect.py` 상단 상수. w11_lab(정상 32분) 대비 잡음.
+- 임계치는 `detect.py` 상단 상수. 5초 SYN 기준 18은 2026-12-23 정상 10분 대조의 최대 12와 저속 SYN 실측 21–22 사이에 두었다. 정상 대조 반복으로 오탐을 더 확인해야 한다.
+- 5초 SYN 기준의 새 규칙은 이전 라이브 5회 기록을 사후 특징 재생으로 확인할 수 있지만, SDN 차단은 새 Mininet 반복으로 다시 검증해야 한다.
 - 같은 (공격자, 공격)은 10초에 한 번만 경보.
 - `dhcp_starve`를 `mac_flood`보다 먼저 판정(가짜 MAC+DISCOVER가 겹침).
 
