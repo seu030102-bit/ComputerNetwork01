@@ -112,8 +112,8 @@ def hosts_from_meta(meta: dict) -> tuple[dict, dict]:
 
 def hosts_from_env() -> tuple[dict, dict]:
     """env/hosts.py(토폴로지 단일 기준) → 같은 표. 실시간에는 meta.json이 실험 끝에 생기므로 이걸 씀."""
-    from env.hosts import HOSTS, SWITCH
-    return ({h.mac: (SWITCH, h.port) for h in HOSTS}, {h.mac: h.ip for h in HOSTS})
+    from env.hosts import HOSTS
+    return ({h.mac: (h.sw, h.port) for h in HOSTS}, {h.mac: h.ip for h in HOSTS})
 
 
 class FeatureAggregator:

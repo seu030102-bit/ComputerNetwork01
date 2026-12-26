@@ -31,13 +31,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.records import write  # noqa: E402
-from env.hosts import HOSTS  # noqa: E402
+from env.hosts import HOSTS, SWITCHES, trunk_ports  # noqa: E402
 from sdn.binding import BindingTable, normalize_chaddr  # noqa: E402
 from sdn.inbox import read_new_records  # noqa: E402
 from sdn.portwatch import SEGMENT_ATTACKS, PortWatch, with_port  # noqa: E402
 from sdn.policy import (  # noqa: E402
     DEFAULT_BLOCK_TIMEOUT_SEC, DROP_PRIORITY, PRE_DROP_PRIORITY,
-    TO_CONTROLLER_PRIORITY,
+    TO_CONTROLLER_PRIORITY, dpid_for,
     BlockDeduper, block_spec, is_allowlisted, make_block_action,
     infra_macs, make_pre_drop_action, make_unblock_action,
 )
@@ -73,6 +73,11 @@ def _dhcp_message_type(pkt) -> int | None:
     return None
 
 
+def _loc(dpid: int, port: int):
+    """대응표에 넣을 위치. s1은 예전처럼 포트 번호만, 다른 스위치는 (dpid, 포트)."""
+    return port if dpid == 1 else (dpid, port)
+
+
 def _default_inbox() -> Path:
     return Path(os.environ.get("SDN_INBOX", str(ROOT / "data" / "sdn" / "inbox.jsonl")))
 
@@ -98,6 +103,8 @@ class L2Switch(app_manager.OSKenApp):
         self._pre_ips = {}          # mac -> 그 MAC이 충돌을 낸 IP들 (해제 때 잘못 배운 표 정리)
         self._dedup = BlockDeduper()
         self.portwatch = PortWatch(known_macs=[h.mac for h in HOSTS])
+        # 스위치 간 연결 포트. 다른 스위치에서 이미 검사한 패킷이 지나므로 검사·추적·차단에서 뺀다
+        self._trunks = {dpid_for(sw): trunk_ports(sw) for sw in SWITCHES}
         self._pending: list[tuple[float, dict]] = []   # (기한, 포트를 기다리는 dhcp_starve 경보)
         self._pre_dedup = BlockDeduper()
         self._inbox = _default_inbox()
@@ -113,7 +120,8 @@ class L2Switch(app_manager.OSKenApp):
         # 게이트웨이·DHCP 서버는 MAC뿐 아니라 포트까지 미리 등록 (공격자가 먼저 주장해도 충돌)
         for h in HOSTS:
             if h.role in ("gateway", "dhcp_server"):
-                self.bindings.set_binding(h.ip, h.mac, h.port, source="static")
+                self.bindings.set_binding(h.ip, h.mac, _loc(dpid_for(h.sw), h.port),
+                                          source="static")
         self._stop = threading.Event()
         self._watcher = threading.Thread(target=self._watch_inbox, daemon=True)
         self._watcher.start()
@@ -181,9 +189,10 @@ class L2Switch(app_manager.OSKenApp):
             return  # 패킷 버림
 
         seen_at = time.time()
-        self.portwatch.seen(seen_at, dp.id, in_port, src)
-        if dhcp_type in (1, 3):  # DISCOVER, REQUEST (클라이언트가 보낸 것)
-            self.portwatch.seen_dhcp(seen_at, dp.id, in_port, src)
+        if not self._is_trunk(dp.id, in_port):
+            self.portwatch.seen(seen_at, dp.id, in_port, src)
+            if dhcp_type in (1, 3):  # DISCOVER, REQUEST (클라이언트가 보낸 것)
+                self.portwatch.seen_dhcp(seen_at, dp.id, in_port, src)
         self.mac_to_port.setdefault(dp.id, {})
         self.mac_to_port[dp.id][src] = in_port
 
@@ -201,6 +210,9 @@ class L2Switch(app_manager.OSKenApp):
         dp.send_msg(parser.OFPPacketOut(
             datapath=dp, buffer_id=msg.buffer_id, in_port=in_port,
             actions=actions, data=data))
+
+    def _is_trunk(self, dpid, port) -> bool:
+        return port in self._trunks.get(dpid, ())
 
     def _expire(self, now: float | None = None) -> None:
         """만료된 차단 기록 제거. 스위치의 drop 흐름은 hard_timeout으로 같이 사라진다."""
@@ -257,6 +269,8 @@ class L2Switch(app_manager.OSKenApp):
         판정과 drop은 ARP 본문이 아니라 실제 이더넷 발신 MAC(src_mac)과 in_port를 기준으로 한다.
         이더넷 발신 MAC과 ARP 본문 발신 MAC이 다르면 위조로 보고 이더넷 쪽(진짜 발신자)을 막는다.
         """
+        if self._is_trunk(dp.id, in_port):
+            return False                    # 보낸 쪽 스위치의 입구에서 이미 검사함
         arp_p = pkt.get_protocol(arp_mod.arp)
         if arp_p is None or arp_p.opcode not in (arp_mod.ARP_REQUEST, arp_mod.ARP_REPLY):
             return False
@@ -266,14 +280,14 @@ class L2Switch(app_manager.OSKenApp):
         real = src_mac.lower()
         body = (arp_p.src_mac or src_mac).lower()
         if is_allowlisted(real, self._allow):
-            self.bindings.observe_arp_reply(ip, real, in_port)
+            self.bindings.observe_arp_reply(ip, real, _loc(dp.id, in_port))
             return False
 
         if body != real:
             result, bound = "conflict", self.bindings.get(ip)
             why = f"ARP 본문 MAC {body} != 이더넷 발신 {real}"
         else:
-            result = self.bindings.observe_arp_reply(ip, real, in_port)
+            result = self.bindings.observe_arp_reply(ip, real, _loc(dp.id, in_port))
             bound = self.bindings.get(ip)
             why = None
         if result != "conflict":
@@ -305,7 +319,7 @@ class L2Switch(app_manager.OSKenApp):
         install_ms = (time.time() - t0) * 1000.0
         act = make_pre_drop_action(
             ip=ip, mac=mac, port=in_port, bound_mac=bound_mac,
-            ok=ok, install_ms=install_ms, ts=ts)
+            ok=ok, install_ms=install_ms, ts=ts, sw=f"s{dp.id}")
         if why:
             act["reason"] = act["reason"] + f" ({why})"
         if err:
@@ -316,27 +330,44 @@ class L2Switch(app_manager.OSKenApp):
 
     # ── 사후 차단 ───────────────────────────────────────────────
 
+    def _dpids(self, sw: str | None = None) -> list[int]:
+        """구간 경보가 볼 스위치. 경보에 스위치가 없으면 연결된 스위치 전부."""
+        d = dpid_for(sw)
+        return [d] if d else (sorted(self.datapaths) or [1])
+
     def block_from_alert(self, alert: dict) -> dict | None:
-        if alert.get("attack") in SEGMENT_ATTACKS:
-            # 구간 경보는 포트가 비어 있다 → packet_in으로 본 실제 입구 포트로 채움
-            atk = alert.get("attacker") or {}
-            dpid = int(atk["sw"][1:]) if str(atk.get("sw") or "").startswith("s")                 and str(atk["sw"])[1:].isdigit() else 1
+        atk = alert.get("attacker") or {}
+        if (alert.get("attack") in SEGMENT_ATTACKS and atk.get("port") is None
+                and not atk.get("mac")):
+            # 구간 경보는 포트가 비어 있다 → packet_in으로 본 실제 입구 포트로 채움.
+            # 공격자가 여러 스위치에 있으면 포트도 여럿일 수 있다.
             now = time.time()
             starve = alert.get("attack") == "dhcp_starve"
-            port = self.portwatch.suspect_dhcp(now, dpid) if starve else None
-            if port is None:
-                port = self.portwatch.suspect(now, dpid, skip_dhcp=starve)
-            if port is None and starve and atk.get("port") is None and not atk.get("mac"):
+            found = []
+            for dpid in self._dpids(atk.get("sw")):
+                port = self.portwatch.suspect_dhcp(now, dpid) if starve else None
+                if port is None:
+                    port = self.portwatch.suspect(now, dpid, skip_dhcp=starve)
+                if port is not None:
+                    found.append((dpid, port))
+            if not found and starve:
                 # 정상 기기의 재요청을 기다려야 구분된다 → 잠시 보류하고 _watch_inbox가 다시 본다
                 if not any(a is alert for _, a in self._pending):
                     self._pending.append((now + PENDING_SEC, alert))
                     self.logger.info("구간 경보 %s: 포트 근거를 최대 %.0f초 기다림",
                                      alert.get("alert_id"), PENDING_SEC)
                 return None
-            if port is None and atk.get("port") is None:
+            if not found:
                 self.logger.warning("구간 경보 %s: 위조 MAC 집중 포트를 못 찾음",
                                     alert.get("alert_id"))
-            alert = with_port(alert, port)
+            else:
+                done = [self._block_one(with_port(alert, port, sw=f"s{dpid}"))
+                        for dpid, port in found]
+                return next((a for a in done if a), None)
+        return self._block_one(alert)
+
+    def _block_one(self, alert: dict) -> dict | None:
+        """대상(MAC 또는 포트)이 정해진 경보 하나를 막는다."""
         spec = block_spec(alert)
         if spec is None:
             self.logger.warning("차단 불가(대상 MAC/포트 없음): %s",
@@ -409,9 +440,16 @@ class L2Switch(app_manager.OSKenApp):
     # ── ☆ 차단 해제 / 복구 ─────────────────────────────────────
 
     def unblock(self, *, mac: str | None = None, port: int | None = None,
-                reason: str = "admin unblock", dpid: int = 1) -> dict:
+                reason: str = "admin unblock", dpid: int | None = None) -> dict:
         """차단 해제: 해당 MAC/포트의 drop·pre_drop 흐름 삭제, 차단표·중복 기록·잘못 배운 표 정리."""
         mac = mac.lower() if mac else None
+        if dpid is None:        # 막혀 있는 스위치를 찾아 모두 푼다 (없으면 s1)
+            where = sorted({k[0] for t in (self._blocked, self._pre_blocked) for k in t
+                            if (mac is not None and k[1] == mac)
+                            or (port is not None and k[2] == port)}) or [1]
+            for d in where[:-1]:
+                self.unblock(mac=mac, port=port, reason=reason, dpid=d)
+            dpid = where[-1]
         dp = self.datapaths.get(dpid)
         t0 = time.time()
         ok = False
@@ -449,7 +487,7 @@ class L2Switch(app_manager.OSKenApp):
         install_ms = (time.time() - t0) * 1000.0
         rsn = reason if ok else f"{reason} ({err})"
         act = make_unblock_action(
-            mac=mac, port=port, reason=rsn, ok=ok, install_ms=install_ms)
+            mac=mac, port=port, reason=rsn, ok=ok, install_ms=install_ms, sw=f"s{dpid}")
         self._write_action(act)
         self.logger.info("unblock ok=%s mac=%s port=%s", ok, mac, port)
         return act
@@ -479,9 +517,11 @@ class L2Switch(app_manager.OSKenApp):
         now, waiting = time.time(), self._pending
         self._pending = []
         for i, (until, alert) in enumerate(waiting):
-            port = self.portwatch.suspect_dhcp(now)
-            if port is not None:
-                self.block_from_alert(with_port(alert, port))
+            found = [(d, p) for d in self._dpids((alert.get("attacker") or {}).get("sw"))
+                     if (p := self.portwatch.suspect_dhcp(now, d)) is not None]
+            if found:
+                for d, p in found:
+                    self._block_one(with_port(alert, p, sw=f"s{d}"))
                 return              # 같은 공격의 나머지 보류 경보는 버린다
             if now < until:
                 self._pending.append((until, alert))

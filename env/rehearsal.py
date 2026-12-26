@@ -25,11 +25,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -62,6 +63,14 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("dns_spoof_slow", "block", "5초에 한 번 보내는 위조 응답도 탐지하고 차단"),
         ("http_flood", "block", "HTTP 요청 폭주를 SYN flood와 구분해 탐지하고 차단"),
         ("http_flood_slow", "block", "초당 4개 저속 HTTP 플러드 탐지와 차단"),
+    ],
+    "multi": [
+        ("multi_arp_spoof", "block", "다른 스위치의 피해자를 노린 ARP 스푸핑을 공격자 쪽 스위치에서 차단"),
+        ("multi_two_arp", "block", "두 스위치의 공격자 2명이 동시에 ARP 스푸핑"),
+        ("multi_two_flood", "block", "공격자 2명이 동시에 MAC 플러딩 → 두 포트 모두 차단"),
+        ("multi_syn_dhcp", "block", "SYN flood와 DHCP 고갈을 동시에"),
+        ("multi_dns_http", "block", "DNS 스푸핑과 HTTP 플러드를 동시에"),
+        ("multi_dhcp_join_6", "quiet", "정상 기기 6대 동시 접속 → 막지 않아야 함"),
     ],
     "join": [
         ("dhcp_join_3", "quiet", "정상 기기 3대가 한 포트에서 동시에 DHCP 접속 → 막지 않아야 함"),
@@ -118,6 +127,8 @@ def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
     if not labels:
         return Result(scenario, expect, False, len(alerts), None, None,
                       "label 없음", run_dir)
+    if len(labels) > 1:
+        return _judge_many(scenario, expect, labels, alerts, actions, run_dir)
     start = labels[0]["start_ts"]
     attacker = (labels[0].get("attacker") or {})
     during = sorted(a["ts"] for a in alerts if a["ts"] >= start)
@@ -155,7 +166,53 @@ def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
                   ", ".join(problems) or "-", run_dir)
 
 
+def _judge_many(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
+                actions: list[dict], run_dir: str) -> Result:
+    """동시 공격: 공격자마다 종류가 맞는 경보와 차단이 모두 있어야 통과. 시간은 가장 늦은 값."""
+    blocks = [a for a in actions if a.get("action") == "block" and a.get("ok")]
+    problems, detects, stops = [], [], []
+    for lab in labels:
+        atk, t0 = lab["attacker"], lab["start_ts"]
+        who = f"{lab['attack']}({atk.get('sw')}:{atk.get('port')})"
+        seen = [a["ts"] - t0 for a in alerts if a["attack"] == lab["attack"] and a["ts"] >= t0
+                and (not (a.get("attacker") or {}).get("mac")
+                     or a["attacker"]["mac"].lower() == atk["mac"].lower())]
+        cut = [b["ts"] - t0 for b in blocks
+               if b["ts"] >= t0 and _same_target(b.get("target") or {}, atk)]
+        if seen:
+            detects.append(min(seen))
+        else:
+            problems.append(f"{who} 경보 없음")
+        if cut:
+            stops.append(min(cut))
+        else:
+            problems.append(f"{who} 차단 없음")
+    wrong = [b for b in blocks if not any(_same_target(b.get("target") or {}, lab["attacker"])
+                                          for lab in labels)]
+    if wrong:
+        problems.append(f"공격자가 아닌 대상 차단 {len(wrong)}건")
+    early = sum(a["ts"] < min(lab["start_ts"] for lab in labels) for a in alerts)
+    if early:
+        problems.append(f"공격 전 경보 {early}개")
+    return Result(scenario, expect, not problems, len(alerts),
+                  max(detects) if len(detects) == len(labels) else None,
+                  max(stops) if len(stops) == len(labels) else None,
+                  ", ".join(problems) or "-", run_dir)
+
+
+def with_postcheck(res: Result, meta: dict) -> Result:
+    """스위치 여러 대 실험은 공격 뒤 정상 호스트끼리의 통신까지 확인한다."""
+    m = re.search(r"postcheck=(\d+)/(\d+)", meta.get("notes") or "")
+    if not m:
+        return res
+    ok = m[1] == m[2]
+    note = f"정상 통신 {m[1]}/{m[2]}"
+    return replace(res, ok=res.ok and ok, note=note if res.note == "-" else f"{res.note}, {note}")
+
+
 def _same_target(target: dict, attacker: dict) -> bool:
+    if target.get("sw") and attacker.get("sw") and target["sw"] != attacker["sw"]:
+        return False
     if target.get("mac"):
         return target["mac"].lower() == str(attacker.get("mac", "")).lower()
     return target.get("port") is not None and target.get("port") == attacker.get("port")
@@ -177,12 +234,15 @@ def run_scene(scenario: str, expect: str) -> Result:
                       f"run_demo.sh 실패(exit {r.returncode}): {tail[0][:120]}", "")
     d = ROOT / m.group(1)
     rule = _records(d / "alerts_rule.jsonl")
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     if ai:
-        return judge(scenario, expect, _records(d / "labels.jsonl"),
-                     _records(d / "alerts_ai.jsonl"), _records(d / "actions.jsonl"),
-                     m.group(1), rule_alerts=rule)
-    return judge(scenario, expect, _records(d / "labels.jsonl"), rule,
-                 _records(d / "actions.jsonl"), m.group(1))
+        res = judge(scenario, expect, _records(d / "labels.jsonl"),
+                    _records(d / "alerts_ai.jsonl"), _records(d / "actions.jsonl"),
+                    m.group(1), rule_alerts=rule)
+    else:
+        res = judge(scenario, expect, _records(d / "labels.jsonl"), rule,
+                    _records(d / "actions.jsonl"), m.group(1))
+    return with_postcheck(res, meta)
 
 
 def to_markdown(results: list[Result]) -> str:

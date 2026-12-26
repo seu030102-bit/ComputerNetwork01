@@ -18,7 +18,7 @@ DEDUP_SEC = 10.0
 DEFAULT_BLOCK_TIMEOUT_SEC = 300.0
 
 # Mininet s1 → datapath id (LanTopo 기본)
-SW_TO_DPID = {"s1": 1}
+SW_TO_DPID = {"s1": 1, "s2": 2, "s3": 3}
 
 
 def dpid_for(sw: str | None) -> int | None:
@@ -113,6 +113,7 @@ def make_pre_drop_action(
     ok: bool = True,
     install_ms: float = 0.0,
     ts: float | None = None,
+    sw: str = "s1",
 ) -> dict:
     """대응표와 안 맞는 ARP를 버렸을 때 남기는 action(pre_drop)."""
     reason = (
@@ -122,7 +123,7 @@ def make_pre_drop_action(
         "action",
         ts=now() if ts is None else ts,
         action="pre_drop",
-        target=endpoint(mac=mac, ip=ip, sw="s1", port=port),
+        target=endpoint(mac=mac, ip=ip, sw=sw, port=port),
         alert_id=None,
         reason=reason,
         expires_ts=None,
@@ -140,13 +141,14 @@ def make_unblock_action(
     install_ms: float = 0.0,
     ts: float | None = None,
     alert_id: str | None = None,
+    sw: str = "s1",
 ) -> dict:
     """잘못 차단된 호스트 복구(☆ 차단 해제)."""
     return make(
         "action",
         ts=now() if ts is None else ts,
         action="unblock",
-        target=endpoint(mac=mac, ip=None, sw="s1", port=port),
+        target=endpoint(mac=mac, ip=None, sw=sw, port=port),
         alert_id=alert_id,
         reason=reason,
         expires_ts=None,

@@ -96,6 +96,8 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 export PYTHONPATH="$PWD"
+# 컨트롤러·캡처·실험이 같은 토폴로지를 보도록 여기서 정한다
+case "$SCENARIO" in multi_*) export LAB_TOPO=multi ;; *) export LAB_TOPO=single ;; esac
 
 OSKEN_PID=""
 LIVE_PID=""
@@ -147,6 +149,7 @@ fi
 if [ "$LIVE" -eq 1 ]; then
   # 이전 실험의 mon0이 남아 있으면 live.py가 거기에 붙으므로 먼저 지움
   ovs-vsctl --if-exists del-port s1 mon0 2>/dev/null || true
+  ovs-vsctl --if-exists del-br smon 2>/dev/null || true
   if [ "$LLM" -eq 1 ]; then
     LIVE_ARGS=(--auto --llm)
   else
