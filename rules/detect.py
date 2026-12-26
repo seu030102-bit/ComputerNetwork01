@@ -51,6 +51,7 @@ PORT_SCAN_SLOW_MIN_SYN = 35
 HTTP_FLOOD_REQ = 20         # 1초 창
 HTTP_FLOOD_5S_REQ = 15      # 5초 창: 저속 플러드
 DEDUP_SEC = 10.0
+HTTP_RETRY_SEC = 60.0
 
 
 class Deduper:
@@ -231,9 +232,6 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     http_req = int(r.get("http_req") or 0)
     if http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ):
         if dedup.allow(("http_flood", mac), r["ts"]):
-            if http_req * 2 >= tcp_syn:
-                # 차단되면 요청은 끊기고 SYN 재시도만 미러에 남는다. 같은 공격을 syn_flood로 또 알리지 않는다.
-                dedup.allow(("syn_flood", mac), r["ts"])
             return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
                        summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
                        evidence={"http_req": http_req, "tcp_syn": tcp_syn,
@@ -250,8 +248,12 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
                        evidence={"dst_ports": dst_ports, "tcp_syn": tcp_syn,
                                  "tcp_rst_in": r.get("tcp_rst_in", 0)})
 
+    # 차단된 HTTP 플러드는 요청이 끊기고 SYN 재시도만 미러에 남는다. 같은 공격을 syn_flood로 또 알리지 않는다.
+    http_retry = r["ts"] - dedup.last.get(("http_flood", mac), float("-inf")) < HTTP_RETRY_SEC
+
     # R7: SYN flood (SYN 많음 + 포트 소수 → 스캔과 구분)
-    if tcp_syn >= SYN_FLOOD_TCP_SYN and dst_ports <= SYN_FLOOD_MAX_PORTS:
+    if (not http_retry and tcp_syn >= SYN_FLOOD_TCP_SYN
+            and dst_ports <= SYN_FLOOD_MAX_PORTS):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood", attack="syn_flood", score=1.0,
                        summary=f"{mac}가 SYN {tcp_syn}개 "
@@ -261,7 +263,7 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
 
     # R7b: 저속 SYN flood. 5초 창에서 기존 단일창 기준(25)을 넘지 않는
     # 공격을 검증된 정상 대조와 분리한다. 큰 임계치는 기존 R7이 담당한다.
-    if (r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
+    if (not http_retry and r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
             and dst_ports <= SYN_FLOOD_MAX_PORTS):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood_slow", attack="syn_flood", score=0.9,

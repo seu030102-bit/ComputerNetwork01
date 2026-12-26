@@ -209,7 +209,7 @@ class TestWebRules(unittest.TestCase):
     def test_syn_retries_after_http_block_are_not_a_second_attack(self):
         d = detect.Deduper()
         got = [detect._host_alert(host(ts=T + i, http_req=h, tcp_syn=50, dst_ports=1), LEGIT, d,
-                                  legit_dns=set()) for i, h in enumerate((50, 0, 0))]
+                                  legit_dns=set()) for i, h in ((0, 50), (1, 0), (11, 0), (59, 0))]
         self.assertEqual([a["attack"] for a in got if a], ["http_flood"])
 
     def test_syn_flood_with_a_few_requests_is_still_syn_flood(self):
