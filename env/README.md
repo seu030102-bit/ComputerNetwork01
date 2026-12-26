@@ -24,7 +24,7 @@ wsl --install -d Ubuntu-24.04    # 설치 후 재부팅, 사용자 생성
 이후 Ubuntu 터미널에서 (A, B 공통):
 ```bash
 sudo apt update
-sudo apt install -y git mininet openvswitch-switch python3-scapy python3-pip \
+sudo apt install -y git mininet openvswitch-switch openvswitch-testcontroller python3-scapy python3-pip python3-venv \
   dsniff hping3 nmap tcpdump iperf3 dnsmasq-base dnsutils wget \
   python3-os-ken python3-numpy python3-sklearn python3-joblib python3-matplotlib
 sudo systemctl enable --now openvswitch-switch   # WSL에서 systemd가 없으면: sudo service openvswitch-switch start

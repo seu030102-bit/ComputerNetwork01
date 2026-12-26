@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-REQUIRED = ["mn", "ovs-vsctl", "dnsmasq", "nmap", "hping3", "iperf3",
+REQUIRED = ["ovs-testcontroller", "mn", "ovs-vsctl", "dnsmasq", "nmap", "hping3", "iperf3",
             "tcpdump", "nslookup", "wget"]
 
 results: list[tuple[str, bool, str]] = []
