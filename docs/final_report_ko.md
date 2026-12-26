@@ -4,7 +4,7 @@
 
 ## 1. 요약
 
-ARP와 DHCP는 메시지를 보낸 사람을 확인하지 않는다. 같은 LAN에 들어온 공격자는 위조 메시지 몇 개로 남의 통신을 가로채거나 새 기기의 접속을 막을 수 있다. 우리는 가상 LAN에서 이런 공격 6종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼을 만들었다.
+ARP와 DHCP는 메시지를 보낸 사람을 확인하지 않는다[2][3]. 같은 LAN에 들어온 공격자는 위조 메시지 몇 개로 남의 통신을 가로채거나 새 기기의 접속을 막을 수 있다. 우리는 가상 LAN에서 이런 공격 6종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼을 만들었다.
 
 ![시스템 구성도](figures/system.png)
 
@@ -49,9 +49,15 @@ ARP와 DHCP는 메시지를 보낸 사람을 확인하지 않는다. 같은 LAN�
 |---|---|
 | 구현한 공격 | ARP 스푸핑, MAC 플러딩, 가짜 DHCP 서버, DHCP 고갈, 포트 스캔, SYN 플러드. 각각의 느린 변형과 정상 트래픽에 섞은 변형 |
 | 구현하지 않은 것 | DNS 스푸핑, HTTP 공격 |
-| 바꾼 것 | AI 학습 데이터. 공개 데이터(Kitsune) 대신 직접 수집한 실험망 데이터만 썼고 Kitsune는 외부 확인용으로만 썼다 |
+| 바꾼 것 | AI 학습 데이터. 공개 데이터(Kitsune[1]) 대신 직접 수집한 실험망 데이터만 썼고 Kitsune는 외부 확인용으로만 썼다 |
 
 웹 공격은 기간 안에 구현하지 못했다. 남은 기간에는 공격 종류를 늘리는 대신, 느린 공격이 규칙을 피하는 문제와 자동 차단이 정상 기기를 막는 문제를 푸는 데 집중했다.
+
+### 2.1 기존 연구와 무엇이 다른가
+
+상용 스위치의 DHCP 스누핑과 동적 ARP 검사(DAI)는 IP-MAC-포트 대응표에 맞지 않는 ARP를 버린다[6]. 우리의 사전 차단은 이 방식을 OpenFlow 컨트롤러에 구현한 것이다. SDN으로 ARP 스푸핑[7][8]이나 DHCP 공격[9]을 막는 연구도 이미 있다. 이들은 주로 한 종류의 공격을 다룬다.
+
+이 프로젝트가 더한 것은 새 알고리즘이 아니라 **비교와 검증**이다. 같은 특징을 규칙, AI, LLM에 넣어 서로 비교했고, 규칙을 피하는 느린 공격과 정상 기기가 한꺼번에 접속하는 상황까지 시험했다. 환경과 측정 방법이 달라 위 연구들과 시간을 직접 비교하지는 않는다. 예를 들어 [7]은 평균 탐지 4.3ms를 보고했지만, 우리 규칙은 1초 창이 끝나야 판정하므로 탐지에 보통 1~3초가 걸린다. 게이트웨이를 사칭한 ARP만 창을 기다리지 않고 바로 버린다.
 
 ## 3. 어떻게 동작하는가
 
@@ -88,7 +94,7 @@ ARP와 DHCP는 메시지를 보낸 사람을 확인하지 않는다. 같은 LAN�
 
 ### 4.2 실시간 탐지와 차단
 
-최종 코드로 12월 26일 팀 PC(WSL2)에서 시나리오마다 5회씩 실행했다. 시간은 공격 시작부터 잰 중앙값이다.
+최종 코드로 12월 26일 팀 PC(WSL2의 Mininet[10])에서 시나리오마다 5회씩 실행했다. 시간은 공격 시작부터 잰 중앙값이다.
 
 | 공격 | 탐지 (초) | 차단 (초) | 성공 |
 |---|---:|---:|---:|
@@ -135,7 +141,7 @@ ARP와 DHCP는 메시지를 보낸 사람을 확인하지 않는다. 같은 LAN�
 
 **무엇이 문제였나.** ②로 고친 직후에는 성공처럼 보였다. 하지만 한 포트(허브나 공유기)에 정상 기기 6대가 동시에 접속하는 상황을 만들자 규칙이 DHCP 고갈로 오인했고, 1.6초 만에 포트가 막혀 **아무도 주소를 받지 못했다**. 10대일 때도 같았다.
 
-**어떻게 구분했나.** 응답을 못 받은 진짜 기기는 약 4초 뒤 **같은 MAC으로 다시 요청**한다(RFC 2131). 고갈 공격은 매번 새 MAC을 쓰고 버린다. 그래서 6초가 지나도 두 번째 메시지가 없는 MAC만 공격의 근거로 센다. 빠른 공격은 10초 안에 이런 MAC이 20개 모이면 기다리지 않고 막는다.
+**어떻게 구분했나.** 응답을 못 받은 진짜 기기는 약 4초 뒤 **같은 MAC으로 다시 요청**한다[3]. 고갈 공격은 매번 새 MAC을 쓰고 버린다. 그래서 6초가 지나도 두 번째 메시지가 없는 MAC만 공격의 근거로 센다. 빠른 공격은 10초 안에 이런 MAC이 20개 모이면 기다리지 않고 막는다.
 
 **결과.** ③에서는 3대·6대·10대를 3회씩 접속시켰다. 검증 환경과 팀 PC에서 각각 57대, 모두 114대가 주소를 받았고 막힌 포트는 없었다. 대신 차단은 늦어졌다. 느린 공격은 ②보다 약 7초 늦은 8.7~10.4초, 빠른 DHCP 고갈은 1.8초에서 2.4초가 됐다. 정상 기기를 지키기 위해 치른 비용이다.
 
@@ -198,6 +204,19 @@ LAN 공격을 실시간으로 탐지해 스위치에서 막는 전체 흐름을 
 | 최대환 | AI 모델 | Random Forest 학습, 실시간 추론, 회피 공격 비교, 임계치 조정 |
 | 송정훈 | 규칙, SDN | 규칙 탐지기, OS-Ken 컨트롤러, 사전 차단, LLM 실시간 판정 |
 | 박상언 | 평가, 대시보드 | 평가 도구, 혼합 판정, 대시보드, 알림 |
+
+## 참고문헌
+
+1. Y. Mirsky, T. Doitshman, Y. Elovici, A. Shabtai, "Kitsune: An Ensemble of Autoencoders for Online Network Intrusion Detection," NDSS, 2018. [doi:10.14722/ndss.2018.23204](https://doi.org/10.14722/ndss.2018.23204)
+2. D. Plummer, "An Ethernet Address Resolution Protocol," [RFC 826](https://www.rfc-editor.org/rfc/rfc826), 1982.
+3. R. Droms, "Dynamic Host Configuration Protocol," [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131), 1997. 재전송 간격은 4.1절.
+4. W. Eddy, "TCP SYN Flooding Attacks and Common Mitigations," [RFC 4987](https://www.rfc-editor.org/rfc/rfc4987), 2007.
+5. A. Hubert, R. van Mook, "Measures for Making DNS More Resilient against Forged Answers," [RFC 5452](https://www.rfc-editor.org/rfc/rfc5452), 2009.
+6. Cisco, "Troubleshoot Dynamic ARP Inspection (DAI)," [기술 문서 222274](https://www.cisco.com/c/en/us/support/docs/switches/lan-switch-software/222274-troubleshoot-dynamic-arp-inspection-dai.html).
+7. L. Patrice, R. Sinde, J. Leo, "A Novel Mechanism for Detection of Address Resolution Protocol Spoofing Attacks in Large-Scale Software-Defined Networks," IEEE Access 12, 80255–80265, 2024. [doi:10.1109/ACCESS.2024.3409679](https://doi.org/10.1109/ACCESS.2024.3409679)
+8. T. Girdler, V. G. Vassilakis, "Implementing an intrusion detection and prevention system using Software-Defined Networking: Defending against ARP spoofing attacks and Blacklisted MAC Addresses," Computers & Electrical Engineering, 106990, 2021. [doi:10.1016/j.compeleceng.2021.106990](https://doi.org/10.1016/j.compeleceng.2021.106990)
+9. M. Aldaoud, D. Al-Abri, A. Al Maashri, F. Kausar, "Detecting and mitigating DHCP attacks in OpenFlow-based SDN networks: a comprehensive approach," Journal of Computer Virology and Hacking Techniques 19(4), 597–614, 2023. [doi:10.1007/s11416-023-00468-z](https://doi.org/10.1007/s11416-023-00468-z)
+10. B. Lantz, B. Heller, N. McKeown, "A Network in a Laptop: Rapid Prototyping for Software-Defined Networks," HotNets, 2010. [doi:10.1145/1868447.1868466](https://doi.org/10.1145/1868447.1868466)
 
 ## 부록과 원자료
 
