@@ -265,10 +265,14 @@ def main() -> int:
     p = argparse.ArgumentParser(description="데모 리허설 (P1, 14주차)")
     p.add_argument("--set", choices=sorted(SETS), default="show")
     p.add_argument("--repeat", type=int, default=1)
+    p.add_argument("--only", default="", help="묶음에서 이 장면만 (쉼표로 구분). 중단된 측정을 이어서 할 때")
     p.add_argument("--list", action="store_true", help="장면 목록만 출력")
     a = p.parse_args()
 
-    scenes = SETS[a.set]
+    only = {x for x in a.only.split(",") if x}
+    scenes = [s for s in SETS[a.set] if not only or s[0] in only]
+    if only - {s[0] for s in scenes}:
+        sys.exit(f"{a.set} 묶음에 없는 장면: {sorted(only - {s[0] for s in scenes})}")
     if a.list:
         for i, (name, expect, line) in enumerate(scenes, 1):
             print(f"{i}. {name} ({expect}) — {line}")
