@@ -17,6 +17,7 @@
 판정
   block  : 공격 시작 뒤 경보가 나고, 차단(ok=true)이 설치되어야 통과
   evade  : 규칙이 놓치는 것을 보여 주는 장면. 경보가 없어야 "대본대로"
+  quiet  : 정상 대조. run_demo.sh --ai로 돌리고, 아무것도 차단하지 않아야 통과 (경보 수는 메모에 남김)
   ai     : run_demo.sh --ai. 규칙은 경보가 없고, 실시간 AI 경보가 나고, 차단(ok=true)이 설치되어야 통과
 결과: data/demo_logs/rehearsal-<시각>.md
 """
@@ -55,6 +56,11 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
     "alternate": [
         ("arp_spoof_h5", "block", "두 번째 공격자 호스트 h5에서 ARP 스푸핑 탐지·차단"),
         ("dhcp_starve_h5", "block", "두 번째 공격자 호스트 h5에서 DHCP 고갈 탐지·차단"),
+    ],
+    "join": [
+        ("dhcp_join_3", "quiet", "정상 기기 3대가 한 포트에서 동시에 DHCP 접속 → 막지 않아야 함"),
+        ("dhcp_join_6", "quiet", "정상 기기 6대 동시 접속 → 막지 않아야 함"),
+        ("dhcp_join_10", "quiet", "정상 기기 10대 동시 접속 → 막지 않아야 함"),
     ],
     "slow": [
         ("arp_spoof_slow", "block", "저속 ARP 스푸핑의 누적 탐지와 차단"),
@@ -97,6 +103,12 @@ def judge(scenario: str, expect: str, labels: list[dict], alerts: list[dict],
     """기록만 보고 장면 판정. 시간은 공격 시작(label.start_ts) 기준 초.
 
     expect="ai" 장면은 alerts가 AI 경보이고, rule_alerts(규칙 경보)는 비어 있어야 한다."""
+    if expect == "quiet":       # 정상 대조: 공격이 없어 label도 없다. 아무것도 막지 않으면 통과
+        n = sum(a.get("action") == "block" and bool(a.get("ok")) for a in actions)
+        seen = len(alerts) + len(rule_alerts or [])
+        note = "; ".join(([f"정상 포트·호스트 차단 {n}건"] if n else [])
+                         + ([f"경보 {seen}건(차단 없음)"] if seen and not n else [])) or "-"
+        return Result(scenario, expect, n == 0, seen, None, None, note, run_dir)
     if not labels:
         return Result(scenario, expect, False, len(alerts), None, None,
                       "label 없음", run_dir)
@@ -148,7 +160,7 @@ def _records(path: Path) -> list[dict]:
 
 
 def run_scene(scenario: str, expect: str) -> Result:
-    ai = expect == "ai"   # AI 장면: 실험 중 실시간 AI(live_infer)도 함께
+    ai = expect in ("ai", "quiet")   # AI 장면: 실험 중 실시간 AI(live_infer)도 함께
     cmd = [str(ROOT / "run_demo.sh"), scenario, "--live", "--controller=remote",
            "--ai" if ai else "--no-model", "--quiet"]
     r = subprocess.run(["bash", *cmd], cwd=ROOT, capture_output=True, text=True)

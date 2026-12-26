@@ -136,7 +136,7 @@ def client_seed(seed: int, index: int) -> int:
 
 
 def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float,
-               seed: int | None = None) -> None:
+               seed: int | None = None, event_start: float | None = None) -> None:
     import json
     hosts = [{"name": h.name, "role": h.role, "mac": h.mac, "ip": h.ip,
               "sw": SWITCH, "port": h.port} for h in HOSTS]
@@ -150,7 +150,8 @@ def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float,
         "hosts": hosts,
         "dhcp_servers": [h.mac for h in by_role("dhcp_server")],
         "notes": f"attack={scn.attack}, evasive={scn.evasive}"
-                 + (f", seed={seed}" if seed is not None else ""),
+                 + (f", seed={seed}" if seed is not None else "")
+                 + (f", event_start={event_start:.3f}" if event_start is not None else ""),
     }
     (run_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -205,7 +206,8 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
         iface = f"{scn.attacker}-eth0"
         cmd = (f"{_child_env()}python3 -m {scn.module} --iface {iface} "
                f"--duration {scn.attack_dur} " + " ".join(scn.args))
-        print(f"[run] 공격 시작: {scn.attack} ({scn.attack_dur}초)")
+        what = f"공격 시작: {scn.attack}" if scn.attack != "normal" else f"정상 대조 시작: {scn.name}"
+        print(f"[run] {what} ({scn.attack_dur}초)")
         attack_start = time.time()
         aproc = attacker.popen(cmd, shell=True)
         aout, aerr = aproc.communicate()
@@ -219,16 +221,20 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
         atk = by_name(scn.attacker)
         tgt = by_name(scn.target) if scn.target else None
         with open(run_dir / "labels.jsonl", "w", encoding="utf-8") as fh:
-            write(fh, make("label", ts=attack_end, attack_id="a01", attack=scn.attack,
-                           start_ts=attack_start, end_ts=attack_end,
-                           attacker=atk.endpoint(),
-                           target=tgt.endpoint() if tgt else None,
-                           evasive=scn.evasive, params=scn.params))
+            # 정상 대조(dhcp_join_*)는 공격이 없으므로 label을 비워 둔다.
+            # 사건 시각은 meta.json notes의 event_start 로 남긴다.
+            if scn.attack != "normal":
+                write(fh, make("label", ts=attack_end, attack_id="a01", attack=scn.attack,
+                               start_ts=attack_start, end_ts=attack_end,
+                               attacker=atk.endpoint(),
+                               target=tgt.endpoint() if tgt else None,
+                               evasive=scn.evasive, params=scn.params))
 
         print(f"[run] 쿨다운 {scn.cooldown}초")
         time.sleep(scn.cooldown)
         run_end = time.time()
-        write_meta(run_dir, scn, run_start, run_end, seed)
+        write_meta(run_dir, scn, run_start, run_end, seed,
+                   event_start=attack_start if scn.attack == "normal" else None)
     finally:
         stop_capture(cap)
         for p in procs:

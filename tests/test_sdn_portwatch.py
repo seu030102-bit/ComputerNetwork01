@@ -63,25 +63,61 @@ class TestPortWatch(unittest.TestCase):
             w.seen(100.0, 2, 4, fake(i))
         self.assertIsNone(w.suspect(101.0, dpid=1))
 
-    def test_two_distinct_dhcp_discover_macs_identify_port(self):
+    # ── DHCP 고갈 포트 판별: 한 번 쓰고 버린 MAC만 근거로 ─────────────
+    def test_slow_starvation_found_after_macs_are_abandoned(self):
         w = PortWatch(KNOWN)
-        w.seen_dhcp_discover(100.0, 1, 4, fake(1))
-        w.seen_dhcp_discover(101.0, 1, 4, fake(2))
-        self.assertEqual(w.suspect_dhcp(101.0), 4)
-        # The faster DHCP-specific signal does not relax generic port watching.
-        self.assertIsNone(w.suspect(101.0))
+        for i in range(8):                       # 초당 1개, MAC은 매번 새것
+            w.seen_dhcp(100.0 + i, 1, 4, fake(i))
+        self.assertIsNone(w.suspect_dhcp(102.0))
+        self.assertEqual(w.suspect_dhcp(108.1), 4)
 
-    def test_dhcp_retransmit_same_mac_does_not_identify_port(self):
+    def test_fast_starvation_found_at_once(self):
         w = PortWatch(KNOWN)
-        w.seen_dhcp_discover(100.0, 1, 4, fake(1))
-        w.seen_dhcp_discover(101.0, 1, 4, fake(1))
-        self.assertIsNone(w.suspect_dhcp(101.0))
+        for i in range(25):                      # 초당 20개
+            w.seen_dhcp(100.0 + i * 0.05, 1, 4, fake(i))
+        self.assertEqual(w.suspect_dhcp(101.3), 4)
 
-    def test_dhcp_discover_mac_spread_across_ports_does_not_identify_port(self):
+    def test_real_clients_joining_together_are_never_suspected(self):
         w = PortWatch(KNOWN)
-        w.seen_dhcp_discover(100.0, 1, 3, fake(1))
-        w.seen_dhcp_discover(101.0, 1, 4, fake(2))
-        self.assertIsNone(w.suspect_dhcp(101.0))
+        for i in range(10):                      # 정상 기기 10대: 4±1초 뒤 같은 MAC으로 재요청
+            w.seen(100.0 + i * 0.08, 1, 2, fake(i))
+            w.seen_dhcp(100.0 + i * 0.08, 1, 2, fake(i))
+        for t in (100.9, 102.0, 102.9):
+            self.assertIsNone(w.suspect_dhcp(t))
+            self.assertIsNone(w.suspect(t, skip_dhcp=True))
+        for i in range(10):
+            w.seen_dhcp(103.1 + i * 0.2, 1, 2, fake(i))
+        for t in range(103, 130):
+            self.assertIsNone(w.suspect_dhcp(float(t)))
+            self.assertIsNone(w.suspect(float(t)))
+
+    def test_attack_port_found_while_clients_join_elsewhere(self):
+        w = PortWatch(KNOWN)
+        for i in range(6):
+            w.seen_dhcp(100.0 + i * 0.1, 1, 2, fake(500 + i))
+            w.seen_dhcp(104.0 + i * 0.1, 1, 2, fake(500 + i))
+        for i in range(10):
+            w.seen_dhcp(100.0 + i, 1, 4, fake(i))
+        self.assertEqual(w.suspect_dhcp(109.0), 4)
+
+    def test_one_or_two_vanished_devices_are_not_enough(self):
+        w = PortWatch(KNOWN)
+        w.seen_dhcp(100.0, 1, 2, fake(1))
+        w.seen_dhcp(100.5, 1, 2, fake(2))
+        self.assertIsNone(w.suspect_dhcp(108.0))
+
+    def test_known_limit_many_devices_at_once_look_like_starvation(self):
+        # 한계 기록: 한 포트에서 20대 이상이 10초 안에 처음 요청하면 재요청 전에 막힌다
+        w = PortWatch(KNOWN)
+        for i in range(20):
+            w.seen_dhcp(100.0 + i * 0.04, 1, 2, fake(i))
+        self.assertEqual(w.suspect_dhcp(101.0), 2)
+
+    def test_mac_flood_still_found_when_it_uses_no_dhcp(self):
+        w = PortWatch(KNOWN)
+        for i in range(12):
+            w.seen(100.0, 1, 4, fake(i))
+        self.assertEqual(w.suspect(101.0, skip_dhcp=True), 4)
 
 
 class TestWithPort(unittest.TestCase):
