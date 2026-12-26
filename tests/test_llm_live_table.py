@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from eval.llm_live_table import calls_summary, render, row_for  # noqa: E402
+from eval.llm_live_table import calls_summary, models_used, render, row_for, since_epoch  # noqa: E402
 
 START = 1000.0
 
@@ -86,6 +86,27 @@ class TableTest(unittest.TestCase):
         d = make_run(self.root, "20261221-100500-normal", labeled=False,
                      alerts=[], actions=[block(5.0)])
         self.assertIn("정상 구간 block 1건", row_for(d)["notes"])
+
+    def test_capture_failure_unblock_and_wrong_first_type(self):
+        d = make_run(self.root, "20261226-100000-arp_spoof",
+                     alerts=[alert(2.0, attack="port_scan"), alert(5.0)],
+                     actions=[block(2.1), {"ts": START + 6, "action": "unblock", "ok": True},
+                              {"ts": START + 99, "action": "unblock", "ok": True}])
+        r = row_for(d)
+        self.assertEqual(r["unblocks"], 1)                 # 공격 구간 안의 해제만
+        self.assertIn("첫 경보 유형이 port_scan", r["notes"])
+        e = make_run(self.root, "20261226-100100-arp_spoof", alerts=[])
+        (e / "features_1s.jsonl").write_text("")
+        self.assertTrue(row_for(e)["capture_fail"])
+
+    def test_calls_since_and_model(self):
+        p = self.root / "c.jsonl"
+        old, new = since_epoch("20261226-120000"), since_epoch("20261226-160000")
+        p.write_text("".join(json.dumps(x) + "\n" for x in [
+            {"ts": old, "ok": False, "model": "a"}, {"ts": new, "ok": True, "model": "gemini-x"}]))
+        since = since_epoch("20261226-1543")
+        self.assertEqual(calls_summary(p, since)[:2], (1, 0))
+        self.assertEqual(models_used(p, since), "gemini-x")
 
     def test_calls_summary(self):
         p = self.root / "calls.jsonl"
