@@ -50,6 +50,12 @@ PORT_SCAN_SLOW_UNIQUE_PORTS = 40
 PORT_SCAN_SLOW_MIN_SYN = 35
 HTTP_FLOOD_REQ = 20         # 1초 창
 HTTP_FLOOD_5S_REQ = 15      # 5초 창: 저속 플러드
+# HTTP 플러드는 서비스를 막으려는 공격이라 계속된다. 실제 브라우저는 페이지를 열 때 잠깐 몰아 보낸다.
+# 그래서 위 기준을 넘은 창이 여러 개 이어질 때만 알린다: 1초 창은 10초 안에 5개, 5초 창은 30초 안에 4개.
+# 차단을 끈 실험망 플러드는 1초 창 20초 동안 14~20개가 기준을 넘었다. 실제 캡처 41시간에서는 1초 창 3개,
+# 5초 창 2개가 가장 많았다(부록 R). 대신 탐지가 늦어진다: 빠른 플러드 약 5초, 저속(초당 4개) 약 20초.
+HTTP_SUSTAIN_1S = (5, 10.0)
+HTTP_SUSTAIN_5S = (4, 30.0)
 # 목적지 한 곳당 평균. 폭주·스캔은 대상 한두 곳에 몰리고, 실제 웹 탐색·P2P는 수십 곳에 몇 개씩 흩어진다.
 # 실험 공격 창은 모두 대상 1~3곳(SYN 6개/곳 이상), 실제 사용자 캡처의 오탐 창은 9~65곳(2.8개/곳 이하) (부록 P)
 PER_DST_MIN = 5
@@ -95,6 +101,18 @@ class SlowRuleState:
         self.arp_window = arp_window
         self.arp_replies = arp_replies
         self._arp: dict[str, deque[tuple[float, int]]] = defaultdict(deque)
+        self._http: dict[tuple[str, int], deque[float]] = defaultdict(deque)
+
+    def http_sustained(self, r: dict) -> int:
+        """HTTP 플러드 기준을 넘은 창(r)을 기록하고, 정해진 기간 안에 그런 창이 충분히 모였으면 그 수를 돌려준다."""
+        win = int(r.get("win") or 1)
+        need, span = HTTP_SUSTAIN_1S if win == 1 else HTTP_SUSTAIN_5S
+        ts = float(r["ts"])
+        q = self._http[(self._host_key(r), win)]
+        q.append(ts)
+        while q and ts - q[0] >= span:
+            q.popleft()
+        return len(q) if len(q) >= need else 0
 
     @staticmethod
     def _host_key(r: dict) -> str:
@@ -250,11 +268,16 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     slow_ok = r.get("win") == 1 or min(http_req, tcp_syn) >= HTTP_FLOOD_5S_REQ
     if (http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ)
             and http_req >= PER_DST_MIN * dst_ips and slow_ok):
-        if dedup.allow(("http_flood", mac), r["ts"]):
+        # 상태가 없으면(한 창만 보는 rule_peek) 이 창만으로 판단한다
+        sustained = slow_state.http_sustained(r) if slow_state is not None else 1
+        if sustained and dedup.allow(("http_flood", mac), r["ts"]):
+            need, span = HTTP_SUSTAIN_1S if r.get("win") == 1 else HTTP_SUSTAIN_5S
             return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
-                       summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
+                       summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송 "
+                               f"(최근 {span:g}초 동안 기준을 넘은 창 {sustained}개)",
                        evidence={"http_req": http_req, "tcp_syn": tcp_syn,
-                                 "dst_ports": dst_ports})
+                                 "dst_ports": dst_ports, "sustained_windows": sustained,
+                                 "sustain_span_s": span, "sustain_need": need})
         # 연결 대부분이 실제 요청으로 이어졌으면 같은 창을 syn_flood로 다시 경보하지 않는다.
         if http_req * 2 >= tcp_syn:
             return None
