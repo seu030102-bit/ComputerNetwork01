@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 ALERT_FILES = ("alerts.jsonl", "alerts_rule.jsonl", "alerts_ai.jsonl", "alerts_llm.jsonl")
 ACTION_FILE = "actions.jsonl"
+NOTICE_FILE = "notices.jsonl"
 LLM_ANALYSIS_FILE = "llm_analysis.jsonl"
 _LIVE_THRESHOLD = 60.0  # 최근 N초 내 파일 변경 시 "실험 진행 중"으로 판단
 
@@ -191,6 +192,15 @@ def alert_rows(run_dir: Path) -> list[dict]:
     return rows
 
 
+def notice_rows(run_dir: Path) -> list[dict]:
+    """규칙·AI가 설명하지 못한 이상 (model/anomaly.py). 경보가 아니므로 경보 수에 넣지 않는다."""
+    return [{"시각": clock(n["ts"]), "내용": n["summary"],
+             "정상을 벗어난 값": ", ".join(f"{o['feature']} {o['value']:g}/{o['normal_max']:g}" for o in n["over"]),
+             "함께 이상한 곳": ", ".join(str(w.get("ip") or w.get("mac") or w.get("port") or "망 전체")
+                                   for w in n.get("others", [])) or "-"}
+            for n in _load(run_dir, NOTICE_FILE)]
+
+
 def action_rows(run_dir: Path) -> list[dict]:
     """SDN 차단 기록을 표에 바로 쓸 수 있는 행(dict)으로 변환."""
     rows = []
@@ -213,7 +223,7 @@ def action_rows(run_dir: Path) -> list[dict]:
 def file_sizes(run_dir: Path) -> dict[str, int]:
     """경보·행동 파일의 현재 크기(바이트). 화면 갱신 필요 여부 판단에 씁니다."""
     result: dict[str, int] = {}
-    for name in (*ALERT_FILES, ACTION_FILE):
+    for name in (*ALERT_FILES, ACTION_FILE, NOTICE_FILE):
         f = run_dir / name
         if f.exists():
             result[name] = f.stat().st_size
@@ -225,7 +235,7 @@ def file_sizes(run_dir: Path) -> dict[str, int]:
 def is_live(run_dir: Path, threshold: float = _LIVE_THRESHOLD) -> bool:
     """최근 threshold 초 내에 경보·행동 파일이 변경됐으면 True (실험 진행 중)."""
     cutoff = time.time() - threshold
-    for name in (*ALERT_FILES, ACTION_FILE):
+    for name in (*ALERT_FILES, ACTION_FILE, NOTICE_FILE):
         f = run_dir / name
         if f.exists() and f.stat().st_mtime > cutoff:
             return True

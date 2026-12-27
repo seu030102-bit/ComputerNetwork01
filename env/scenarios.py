@@ -190,6 +190,10 @@ _variant("arp_spoof_slow", "arp_spoof_slow_h2",
          set_args={"--victim-ip": "10.0.0.2"}, target="h2")
 
 # ── MAC 플러딩: 속도 ───────────────────────────────────────────
+# 회피: MAC마다 DISCOVER를 2개씩 보내 "한 번만 보낸 MAC" 기준을 피하는 DHCP 고갈
+_variant("dhcp_starve", "dhcp_starve_eva2", set_args={"--per-mac": 2}, evasive=True, attack_dur=40.0,
+         params={"evasion": "two-per-mac"})
+
 _variant("mac_flood", "mac_flood_slow", set_args={"--rate": 20},
          params={"rate_fps": 20, "evasion": "low-rate"}, evasive=True, attack_dur=60.0)
 _variant("mac_flood", "mac_flood_mid", set_args={"--rate": 100},
@@ -282,6 +286,12 @@ for _n_dev in DHCP_JOIN:
         name=f"dhcp_join_{_n_dev}", attack="normal", attacker="h2", target="dhcp",
         module="env.traffic.dhcp_join", args=["--devices", str(_n_dev)], attack_dur=30.0,
         params={"devices": _n_dev, "purpose": "false_positive_check"})
+
+# 정상 대조 10분: 평소 트래픽에 새 기기 2대가 5분 안에 하나씩 접속한다. 오탐과 시스템 부하를 함께 잰다
+SCENARIOS["normal_10min"] = Scenario(
+    name="normal_10min", attack="normal", attacker="h2", target="dhcp", module="env.traffic.dhcp_join",
+    args=["--devices", "2", "--spread", "300"], attack_dur=585.0,
+    params={"devices": 2, "purpose": "false_positive_check"})
 
 # ── 스위치 3대, 공격자 최대 2명 동시 (LAB_TOPO=multi) ────────────────────────
 MULTI: list[str] = []

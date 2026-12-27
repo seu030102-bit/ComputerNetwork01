@@ -110,6 +110,10 @@ class RuleBridge:
             inbox.parent.mkdir(parents=True, exist_ok=True)
             self.inbox = open(inbox, "a", encoding="utf-8")
         self.count = 0
+        # 시험용: 여기 적은 공격의 규칙 경보를 내지 않는다. "아직 규칙이 없는 공격" 상황을 만들어 이상 알림을 확인할 때 쓴다
+        self.off = set(filter(None, os.environ.get("RULES_OFF", "").split(",")))
+        if self.off:
+            print(f"[live] 시험: 규칙 경보 끔 {sorted(self.off)}", flush=True)
         self.blocked, self.clipper = blocked, clipper
         self.suppressed = 0
         self.emitted: set[tuple] = set()    # 경보를 이미 낸 (공격자 MAC|포트, 공격)
@@ -122,7 +126,7 @@ class RuleBridge:
                                self.legit_dns)
         else:
             alert = self._seg(rec, self.dedup)
-        if not alert:
+        if not alert or alert["attack"] in self.off:
             return
         alert["ts"] = time.time()       # 실시간: 경보 시각 = 판정을 마친 시각 (data-format 2.4)
         atk = alert.get("attacker") or {}

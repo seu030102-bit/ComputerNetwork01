@@ -177,6 +177,30 @@ def configure_network(net, procs: list) -> None:
         shell=True))
 
 
+# 웹 가용성 측정 간격(초). 1초에 2번(0.5초)이면 한 서버로의 짧은 연결이 5초에 20개까지 쌓여
+# 저속 SYN flood 규칙(5초 18개, 소수 포트)을 측정기 스스로 건드린다. 1.5초로 늦춰 공격의 피해만 재게 한다.
+IMPACT_WEB_INTERVAL = 1.5
+
+
+def start_impact_probes(net, scn: Scenario, run_dir: Path, procs: list) -> None:
+    """LAB_IMPACT=1이면 정상 기기 쪽에서 피해를 잰다 (eval/impact.py)."""
+    out = run_dir / "impact.ndjson"
+    for name in ("h1", "h2"):
+        procs.append(net.get(name).popen(
+            f"{_child_env()}python3 -m env.traffic.impact_probe web --host {name} --out {out} "
+            f"--target-ip {one('gateway').ip} --target-port {HTTP_PORT} --duration {scn.duration} "
+            f"--interval {IMPACT_WEB_INTERVAL}",
+            shell=True))
+
+
+def start_join_probe(net, scn: Scenario, run_dir: Path, procs: list, delay: float = 5.0) -> None:
+    """공격 시작 delay초 뒤 h3 포트에 새 기기 3대가 접속한다."""
+    left = scn.attack_dur + scn.cooldown - delay - 1
+    procs.append(net.get("h3").popen(
+        f"sleep {delay}; {_child_env()}python3 -m env.traffic.impact_probe join --host h3 "
+        f"--out {run_dir / 'impact.ndjson'} --devices 3 --duration {left}", shell=True))
+
+
 def new_seed() -> int:
     """정상 트래픽 시드. 반복 실험이 같은 선택 순서를 되풀이하지 않게 실행마다 새로 뽑음."""
     return random.SystemRandom().randrange(1, 1_000_000)
@@ -206,7 +230,8 @@ def write_meta(run_dir: Path, scn: Scenario, start_ts: float, end_ts: float,
         "notes": f"attack={scn.attack}, evasive={scn.evasive}"
                  + (f", seed={seed}" if seed is not None else "")
                  + (f", event_start={event_start:.3f}" if event_start is not None else "")
-                 + (f", postcheck={postcheck}" if postcheck else ""),
+                 + (f", postcheck={postcheck}" if postcheck else "")
+                 + (", enforce=0" if os.environ.get("SDN_ENFORCE") == "0" else ""),
     }
     (run_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -298,6 +323,10 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
                 f"--seed {client_seed(seed, i)}",
                 shell=True))
 
+        impact = os.environ.get("LAB_IMPACT") == "1"
+        if impact:
+            start_impact_probes(net, scn, run_dir, procs)
+
         print(f"[run] 워밍업 {scn.warmup}초 (정상 트래픽만)")
         time.sleep(scn.warmup)
 
@@ -306,6 +335,8 @@ def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None
         what = f"공격 시작: {scn.attack}" if scn.attack != "normal" else f"정상 대조 시작: {scn.name}"
         print(f"[run] {what} ({scn.attack_dur}초)")
         attack_start = time.time()
+        if impact:
+            start_join_probe(net, scn, run_dir, procs)
         spans = _run_attacks(net, attacks)
 
         # label 기록 (동시 공격이면 공격자마다 한 줄)

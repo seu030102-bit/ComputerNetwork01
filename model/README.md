@@ -134,6 +134,21 @@ sudo PYTHONPATH=$PWD .venv-model/bin/python model/live_infer.py --auto --model m
 | 느린 포트 스캔·스캔+정상 혼합 | 회피를 학습한 AI만 | 규칙·회피 미학습 AI 0/10, 회피 학습 AI는 평가 3/3 |
 | 실제 망(Kitsune) ARP MitM | 둘 다 늦음 | 규칙·AI 모두 마지막 사칭(448.6초)에서 탐지 |
 
+## 모델 비교와 처음 보는 공격 (`compare_models.py`, `anomaly.py`, 2026-12-27)
+
+```bash
+python3 model/compare_models.py --out model/results/model_compare.md       # 약 50초
+python3 model/anomaly.py eval data/runs/* --ignore-alerts                  # 이상 알림 평가
+sudo ./run_demo.sh dns_spoof --anomaly --controller=remote --no-model      # 실시간
+```
+
+- **알고리즘:** 세 모델 모두 42/42를 탐지했다. 임계치를 고른 뒤의 오탐은 랜덤 포레스트 0, 그래디언트 부스팅 2, 로지스틱 회귀 37.
+- **처음 보는 공격:** 한 종류를 빼고 학습하면 분류 모델은 그 공격을 0/42 탐지한다(임계치 0.5로 낮춰도 5/42).
+- **보완:** `anomaly.py`는 정상 트래픽의 최댓값만 기억하고 1.5배를 넘으면 알린다. 여유 1.5배는 검증 실험에서 평상시 알림이
+  0이 되는 가장 작은 값으로 골랐다. 결과는 `results/anomaly.md`.
+- **차단에 쓰지 않는 이유:** 공격에 반응한 피해자와 진짜 DHCP 서버도 정상 범위를 벗어난다. 공격자를 지목하지 못하므로 알림만 한다.
+- **못 잡는 것:** 정상 범위 안에서 움직이는 공격(가짜 DHCP 서버, 느린 DHCP 고갈, 느린 포트 스캔). 이 셋은 규칙과 AI가 맡는다.
+
 ## 13주차: 반복 데이터 학습, ★ 회피 공격 비교, SHAP 설명
 
 P1이 수집한 `datasets/w13_lab.tar.gz`(공격 시나리오 14종 × 10회 + 정상 60분, 실험 146개,

@@ -127,6 +127,8 @@ class L2Switch(app_manager.OSKenApp):
             if h.role in ("gateway", "dhcp_server"):
                 self.bindings.set_binding(h.ip, h.mac, _loc(dpid_for(h.sw), h.port),
                                           source="static")
+        # 0이면 아무것도 막지 않고 전달만 한다. 차단이 있을 때와 없을 때의 피해를 비교하는 실험용(eval/run_impact.sh)
+        self._enforce = os.environ.get("SDN_ENFORCE", "1") != "0"
         self._stop = threading.Event()
         self._watcher = threading.Thread(target=self._watch_inbox, daemon=True)
         self._watcher.start()
@@ -274,7 +276,7 @@ class L2Switch(app_manager.OSKenApp):
         판정과 drop은 ARP 본문이 아니라 실제 이더넷 발신 MAC(src_mac)과 in_port를 기준으로 한다.
         이더넷 발신 MAC과 ARP 본문 발신 MAC이 다르면 위조로 보고 이더넷 쪽(진짜 발신자)을 막는다.
         """
-        if self._is_trunk(dp.id, in_port):
+        if not self._enforce or self._is_trunk(dp.id, in_port):
             return False                    # 보낸 쪽 스위치의 입구에서 이미 검사함
         arp_p = pkt.get_protocol(arp_mod.arp)
         if arp_p is None or arp_p.opcode not in (arp_mod.ARP_REQUEST, arp_mod.ARP_REPLY):
@@ -341,6 +343,8 @@ class L2Switch(app_manager.OSKenApp):
         return [d] if d else (sorted(self.datapaths) or [1])
 
     def block_from_alert(self, alert: dict) -> dict | None:
+        if not self._enforce:
+            return None
         atk = alert.get("attacker") or {}
         if (alert.get("attack") in SEGMENT_ATTACKS and atk.get("port") is None
                 and not atk.get("mac")):

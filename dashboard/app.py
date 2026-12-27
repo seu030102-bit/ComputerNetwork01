@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from dashboard.load import (  # noqa: E402
-    action_rows, alert_rows, blocked_now, clip_rows, file_sizes, is_running, list_runs,
+    action_rows, alert_rows, blocked_now, clip_rows, file_sizes, is_running, list_runs, notice_rows,
     load_actions, request_unblock, summarize, traffic_rows,
     load_llm_analysis, save_llm_analysis,
 )
@@ -221,6 +221,12 @@ def main() -> None:
     # --- 차단 상태 (관리자가 바로 보고 풀 수 있게 위쪽에) ---
     _blocked_panel(run_dir, is_running_now)
 
+    # --- 규칙·AI가 설명하지 못한 이상 ---
+    notices = notice_rows(run_dir)
+    if notices:
+        st.warning(f"알 수 없는 이상 {len(notices)}건: 규칙과 AI가 아는 공격이 아닙니다. 자동으로 막지 않으니 직접 확인하세요.")
+        st.dataframe(notices, use_container_width=True)
+
     # --- 경보 목록 ---
     st.subheader("경보 목록")
     if s["by_detector"]:
@@ -240,6 +246,12 @@ def main() -> None:
         st.info("차단 기록 없음.")
 
     _clip_panel(run_dir)
+
+    # --- 사건 보고서 ---
+    if rows or arows or notices:
+        from eval.incident import render  # noqa: PLC0415
+        st.download_button("사건 보고서 내려받기", render(run_dir),
+                           file_name=f"incident-{run_dir.name}.md", mime="text/markdown")
 
     # --- 호스트 구성 ---
     with st.expander("호스트 구성"):

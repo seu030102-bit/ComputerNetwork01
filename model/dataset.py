@@ -98,14 +98,14 @@ def rows_from_run(run_dir: Path):
     return out
 
 
-def build(run_dirs):
+def build(run_dirs, feats=FEATURES):
     """여러 실험 폴더 → (X, y, meta). X는 리스트(행)×FEATURES 순서."""
     X, y, meta = [], [], []
     for d in run_dirs:
         d = Path(d)
         info = run_info(d)
         for rec, lab, run in rows_from_run(d):
-            X.append([float(rec.get(k, 0) or 0) for k in FEATURES])
+            X.append([float(rec.get(k, 0) or 0) for k in feats])
             y.append(lab["label"])
             meta.append({"run": run, "ts": rec["ts"], "mac": rec["host"]["mac"],
                          "win": rec["win"], "ambiguous": lab["ambiguous"],

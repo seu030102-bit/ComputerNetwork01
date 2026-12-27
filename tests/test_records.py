@@ -42,6 +42,8 @@ def good(rtype):
     if rtype == "action":
         return make("action", ts=T, action="block", target=H4, alert_id=None,
                     reason="", expires_ts=None, ok=True, install_ms=1.0)
+    if rtype == "notice":
+        return make("notice", ts=T, feature_ts=T, win=1, where=H4, over=[], others=[], summary="")
     raise KeyError(rtype)
 
 

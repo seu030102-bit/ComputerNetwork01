@@ -75,6 +75,10 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "victim": _ENDPOINT_OPT, "feature_ts": NUM, "win": int,
         "summary": str, "evidence": dict,
     },
+    # 규칙·AI가 설명하지 못한 이상 (model/anomaly.py). 경보가 아니며 차단에 쓰지 않는다
+    "notice": {
+        "feature_ts": NUM, "win": int, "where": _ENDPOINT, "over": list, "others": list, "summary": str,
+    },
     "action": {
         "action": ("block", "unblock", "pre_drop"), "target": _ENDPOINT,
         "alert_id": (str, OPT), "reason": str, "expires_ts": (*NUM, OPT),
