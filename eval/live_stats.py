@@ -2,6 +2,8 @@
 """반복 리허설 통계: 기록(labels/alerts/actions)에서 다시 계산한 Wilson 95% 신뢰구간과 사분위.
 
     python3 eval/live_stats.py --out eval/results/w15/live_repeat_stats.md
+    # 고른 표만, 그리고 여러 표를 합친 표를 하나 더
+    python3 eval/live_stats.py --md a.md b.md --pool a.md b.md --pool-title "a+b"
 
 data/demo_logs/rehearsal-*.md 의 표에서 실험 폴더를 읽고, 판정은 폴더의 기록으로 다시 한다.
 표의 "판정"과 다르면 따로 센다. 정상 대조는 data/normal_baseline 의 경보 수와 길이를 센다.
@@ -83,13 +85,16 @@ def fmt(v: list[float]) -> str:
     return f"{m:.2f} (Q1–Q3 {a:.2f}–{c:.2f}; 범위 {min(v):.2f}–{max(v):.2f})"
 
 
-def summarize_md(md: Path, root: Path) -> list[str]:
+def summarize_md(md: Path | list[Path], root: Path, title: str = "") -> list[str]:
+    """한 리허설 표의 장면별 통계. 표를 여러 개 주면 같은 장면끼리 합친다."""
+    mds = md if isinstance(md, list) else [md]
     groups: dict[tuple[str, str], list[dict]] = {}
-    for r in parse_rehearsal(md):
-        m = metrics(root / r["folder"], r["expect"]) if r["folder"] else {"ok": False, "detect": None, "block": None, "missing": True}
-        m["table_pass"] = r["table_pass"]
-        groups.setdefault((r["scene"], r["expect"]), []).append(m)
-    out = [f"### `{md.name}`", "", "| 장면 | 기대 | 실행 n | 판정 통과 (95% 신뢰구간) | 탐지 시간 중앙값 | 차단 시간 중앙값 | 표와 기록의 판정 불일치 |", "|---|---|---:|---|---|---|---:|"]
+    for one in mds:
+        for r in parse_rehearsal(one):
+            m = metrics(root / r["folder"], r["expect"]) if r["folder"] else {"ok": False, "detect": None, "block": None, "missing": True}
+            m["table_pass"] = r["table_pass"]
+            groups.setdefault((r["scene"], r["expect"]), []).append(m)
+    out = [f"### {title or f'`{mds[0].name}`'}", "", "| 장면 | 기대 | 실행 n | 판정 통과 (95% 신뢰구간) | 탐지 시간 중앙값 | 차단 시간 중앙값 | 표와 기록의 판정 불일치 |", "|---|---|---:|---|---|---|---:|"]
     for (scene, expect), v in groups.items():
         n, k = len(v), sum(x["ok"] for x in v)
         lo, hi = wilson(k, n)
@@ -121,14 +126,19 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", default=str(ROOT))
     p.add_argument("--out", default="")
+    p.add_argument("--md", nargs="*", default=None, help="이 표만 쓴다 (기본: data/demo_logs/rehearsal-*.md 전부)")
+    p.add_argument("--pool", nargs="*", default=None, help="이 표들을 장면별로 합친 표를 끝에 하나 더 넣는다")
+    p.add_argument("--pool-title", default="합친 표")
     a = p.parse_args()
     root = Path(a.root)
-    mds = sorted((root / "data" / "demo_logs").glob("rehearsal-*.md"))
+    mds = [Path(x) for x in a.md] if a.md is not None else sorted((root / "data" / "demo_logs").glob("rehearsal-*.md"))
     lines = ["# 반복 리허설 통계 (기록에서 재계산)", "",
              "실행 횟수가 작아(대개 5회) 성공률의 95% Wilson 신뢰구간이 넓다. 5/5의 하한은 약 57%이고 10/10의 하한은 약 72%다.",
              "시간은 통과한 실행만 대상으로 하며, 표의 모든 값은 `labels.jsonl`, `alerts_*.jsonl`, `actions.jsonl`에서 다시 계산했다.", ""]
     for md in mds:
         lines += summarize_md(md, root)
+    if a.pool:
+        lines += summarize_md([Path(x) for x in a.pool], root, a.pool_title)
     lines += normal_summary(root)
     text = "\n".join(lines) + "\n"
     if a.out:
