@@ -289,6 +289,23 @@ def summarize(run: Path) -> dict:
             "would_block": len(blocks)}
 
 
+def relearn(base: Path, learn_runs: list[Path], eval_runs: list[Path]) -> list[dict]:
+    """이상 알림의 정상 범위에 현장 트래픽(learn_runs)을 더해 배운 뒤, 다른 실험(eval_runs)의 알림 수를 센다."""
+    import json
+
+    from model.anomaly import RangeDetector, learn, replay
+    old = json.loads(base.read_text(encoding="utf-8"))
+    add = learn(learn_runs)
+    merged = {k: dict(v) for k, v in old["max"].items()}
+    for k, v in add["max"].items():
+        t = merged.setdefault(k, {})
+        for f, x in v.items():
+            t[f] = max(t.get(f, 0), x)
+    before, after = RangeDetector(old), RangeDetector({"max": merged})
+    return [{"run": r.name, "before": len(replay(r, before, ignore_alerts=True)),
+             "after": len(replay(r, after, ignore_alerts=True))} for r in eval_runs]
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="실제 정상 트래픽 재생")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -317,6 +334,10 @@ def main() -> None:
     s.add_argument("--ai-python", default=str(ROOT / ".venv-model" / "bin" / "python"))
     s.add_argument("--model", default="model/rf_w14_seen.joblib")
     s.add_argument("--thresholds", default="model/thresholds.json")
+    s = sub.add_parser("relearn")
+    s.add_argument("--base", type=Path, default=ROOT / "model" / "normal_range.json")
+    s.add_argument("--learn", type=Path, nargs="+", required=True)
+    s.add_argument("--eval", type=Path, nargs="+", required=True)
     s = sub.add_parser("summary")
     s.add_argument("runs", type=Path, nargs="+")
     a = p.parse_args()
@@ -324,6 +345,11 @@ def main() -> None:
         import json
         print(json.dumps(offline(a.pcap, a.name, a.runs_dir, a.ai_python, a.model, a.thresholds, a.note),
                          ensure_ascii=False))
+        return
+    if a.cmd == "relearn":
+        import json
+        for x in relearn(a.base, a.learn, a.eval):
+            print(json.dumps(x, ensure_ascii=False))
         return
     if a.cmd == "summary":
         import json
