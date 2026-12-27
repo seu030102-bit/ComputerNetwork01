@@ -56,6 +56,20 @@ class TestHostRules(unittest.TestCase):
     def test_dhcp_offer_from_legit_server_is_quiet(self):
         self.assertIsNone(host_attack(host(ep=DHCP, dhcp_offer=6, dhcp_ack=6)))
 
+    def test_real_browsing_spread_over_many_servers_is_quiet(self):
+        # 실제 사용자 캡처(부록 P)의 오탐 창: 연결이 서버 수십 곳에 몇 개씩 흩어져 있다
+        self.assertIsNone(host_attack(host(dst_ips=28, dst_ports=3, tcp_syn=33)))
+        self.assertIsNone(host_attack(host(win=5, dst_ips=59, dst_ports=3, tcp_syn=39)))
+        self.assertIsNone(host_attack(host(win=5, dst_ips=54, dst_ports=3, tcp_syn=93, http_req=40)))
+        self.assertIsNone(host_attack(host(win=5, dst_ips=65, dst_ports=41, tcp_syn=23)))   # P2P
+
+    def test_floods_on_few_targets_still_detected(self):
+        # 실험 공격 창은 대상 1~3곳: 목적지 한 곳당 5개 이상이면 그대로 잡는다
+        self.assertEqual(host_attack(host(dst_ips=1, dst_ports=1, tcp_syn=25)), "syn_flood")
+        self.assertEqual(host_attack(host(win=5, dst_ips=3, dst_ports=1, tcp_syn=18)), "syn_flood")
+        self.assertEqual(host_attack(host(win=5, dst_ips=1, dst_ports=1, tcp_syn=18, http_req=18)), "http_flood")
+        self.assertEqual(host_attack(host(dst_ips=1, dst_ports=303, tcp_syn=303)), "port_scan")
+
     def test_port_scan(self):
         self.assertEqual(host_attack(host(dst_ports=1000, tcp_syn=2000)), "port_scan")
 

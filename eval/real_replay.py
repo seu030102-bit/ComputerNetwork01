@@ -289,8 +289,10 @@ def summarize(run: Path) -> dict:
             "would_block": len(blocks)}
 
 
-def relearn(base: Path, learn_runs: list[Path], eval_runs: list[Path]) -> list[dict]:
-    """이상 알림의 정상 범위에 현장 트래픽(learn_runs)을 더해 배운 뒤, 다른 실험(eval_runs)의 알림 수를 센다."""
+def relearn(base: Path, learn_runs: list[Path], eval_runs: list[Path],
+            attack_runs: list[Path] | None = None) -> list[dict]:
+    """이상 알림의 정상 범위에 현장 트래픽(learn_runs)을 더해 배운 뒤, 다른 실험(eval_runs)의 알림 수와
+    실험망 공격(attack_runs)을 알린 실험 수를 전후로 센다."""
     import json
 
     from model.anomaly import RangeDetector, learn, replay
@@ -302,8 +304,26 @@ def relearn(base: Path, learn_runs: list[Path], eval_runs: list[Path]) -> list[d
         for f, x in v.items():
             t[f] = max(t.get(f, 0), x)
     before, after = RangeDetector(old), RangeDetector({"max": merged})
-    return [{"run": r.name, "before": len(replay(r, before, ignore_alerts=True)),
-             "after": len(replay(r, after, ignore_alerts=True))} for r in eval_runs]
+    out = [{"run": r.name, "before": len(replay(r, before, ignore_alerts=True)),
+            "after": len(replay(r, after, ignore_alerts=True))} for r in eval_runs]
+    # 실험망 공격: 공격 시작 뒤 알림이 한 번이라도 난 실험 수 (시나리오별)
+    per: dict[str, dict[str, int]] = {}
+    for r in attack_runs or []:
+        lab = r / "labels.jsonl"
+        if "real_" in r.name or not (r / "meta.json").exists() or not lab.exists():
+            continue
+        labels = [json.loads(x) for x in lab.read_text(encoding="utf-8").splitlines() if x.strip()]
+        if not labels or not (r / "features_1s.jsonl").exists():
+            continue
+        start = min(x["start_ts"] for x in labels)
+        sc = json.loads((r / "meta.json").read_text(encoding="utf-8"))["scenario"]
+        c = per.setdefault(sc, {"runs": 0, "before": 0, "after": 0})
+        c["runs"] += 1
+        for k, det in (("before", before), ("after", after)):
+            c[k] += any(n["feature_ts"] >= start for n in replay(r, det, ignore_alerts=True))
+    for sc, c in sorted(per.items()):
+        out.append({"attack_scenario": sc, **c})
+    return out
 
 
 def main() -> None:
@@ -338,6 +358,7 @@ def main() -> None:
     s.add_argument("--base", type=Path, default=ROOT / "model" / "normal_range.json")
     s.add_argument("--learn", type=Path, nargs="+", required=True)
     s.add_argument("--eval", type=Path, nargs="+", required=True)
+    s.add_argument("--attacks", type=Path, nargs="*", default=[], help="실험망 공격 실험 (예: data/runs/*)")
     s = sub.add_parser("summary")
     s.add_argument("runs", type=Path, nargs="+")
     a = p.parse_args()
@@ -348,7 +369,7 @@ def main() -> None:
         return
     if a.cmd == "relearn":
         import json
-        for x in relearn(a.base, a.learn, a.eval):
+        for x in relearn(a.base, a.learn, a.eval, a.attacks):
             print(json.dumps(x, ensure_ascii=False))
         return
     if a.cmd == "summary":
