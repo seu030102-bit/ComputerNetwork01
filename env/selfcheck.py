@@ -18,7 +18,6 @@ import os
 import shutil
 import sys
 import time
-from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +66,7 @@ def main() -> int:
         time.sleep(1.5)  # dnsmasq 기동 대기
 
         gw = one("gateway")
-        h1, h2 = net.get("h1"), net.get("h2")
+        h1 = net.get("h1")
 
         out = h1.cmd(f"ping -c 2 -W 1 {gw.ip}")
         check("ping h1 -> gw", " 0% packet loss" in out)

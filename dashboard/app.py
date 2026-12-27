@@ -81,8 +81,6 @@ def _llm_panel(run_dir: Path, alert_row_list: list[dict]) -> None:
         return
 
     # 경보 선택 (alert_id 기준)
-    alert_ids = [str(r.get("근거", ""))[:0] or f"idx-{i}"
-                 for i, r in enumerate(alert_row_list)]
     # alert_rows()가 alert_id를 직접 노출하지 않으므로 load_alerts로 재로딩
     from dashboard.load import load_alerts as _load_alerts  # noqa: PLC0415
     alerts = _load_alerts(run_dir)
