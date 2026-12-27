@@ -332,7 +332,7 @@ sudo bash eval/run_normal_live.sh 6                     # 4.3절 정상 60분과
 sudo ./run_demo.sh dhcp_starve_eva2 --live --controller=remote   # 5절 우회 공격
 ```
 
-단위 테스트는 493개이며 모두 통과한다(1개는 환경에 따라 건너뜀). GitHub Actions도 코드를 올릴 때마다 새 Ubuntu에서 같은 테스트를 돌린다.
+단위 테스트는 493개이며 모두 통과한다. GitHub Actions도 코드를 올릴 때마다 새 Ubuntu에서 같은 테스트를 돌린다. 다만 그곳에는 Mininet이 없어, 실험망을 직접 띄워야 하는 4개는 건너뛴다(팀 PC에서는 모두 실행).
 
 ## 9. 결론
 
