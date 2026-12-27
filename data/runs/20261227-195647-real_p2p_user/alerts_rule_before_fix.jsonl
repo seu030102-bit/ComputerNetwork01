@@ -1,0 +1,1 @@
+{"v":1,"type":"alert","ts":1387315384.500617,"alert_id":"rule-000001","detector":"rule","source":"port_scan","attack":"port_scan","score":1.0,"attacker":{"mac":"00:00:00:00:00:02","ip":"10.0.0.2","sw":"s1","port":2},"victim":null,"feature_ts":1387315384.500617,"win":5,"summary":"00:00:00:00:00:02가 목적지 포트 41개로 스캔","evidence":{"dst_ports":41,"tcp_syn":23,"tcp_rst_in":0}}

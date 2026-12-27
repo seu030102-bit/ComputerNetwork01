@@ -18,7 +18,7 @@ from llm.client import RateLimiter, default_rpm
 from llm.guard import check, parse_decision
 from rules.detect import (
     ARP_UNSOLICITED_MIN, DHCP_STARVE_CHADDRS, DHCP_STARVE_DISCOVER,
-    MAC_FLOOD_NEW_MACS, PORT_SCAN_DST_PORTS, PORT_SCAN_MIN_SYN,
+    MAC_FLOOD_NEW_MACS, PER_DST_MIN, PORT_SCAN_DST_PORTS, PORT_SCAN_MIN_SYN,
     SYN_FLOOD_MAX_PORTS, SYN_FLOOD_TCP_SYN, Deduper, _host_alert, _seg_alert,
 )
 
@@ -120,11 +120,12 @@ def suspicion_score(feat: dict) -> int:
         if ((_n(feat, "dhcp_offer") or _n(feat, "dhcp_ack"))
                 and mac not in {h.mac.lower() for h in by_role("dhcp_server")}):
             score += 70
+        per_dst = PER_DST_MIN * max(1, _n(feat, "dst_ips"))   # 규칙과 같이: 대상 한두 곳에 몰려야 한다
         if (_n(feat, "dst_ports") >= PORT_SCAN_DST_PORTS
-                and _n(feat, "tcp_syn") >= PORT_SCAN_MIN_SYN):
+                and _n(feat, "tcp_syn") >= PORT_SCAN_MIN_SYN and _n(feat, "dst_ports") >= per_dst):
             score += 60
         if (_n(feat, "tcp_syn") >= SYN_FLOOD_TCP_SYN
-                and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS):
+                and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS and _n(feat, "tcp_syn") >= per_dst):
             score += 60
         if _n(feat, "dns_resp") > 0:
             # 게이트웨이의 응답은 정상이라 묻지 않는다(호출 한도 절약). 다른 호스트의 응답은 먼저 본다

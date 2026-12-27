@@ -1,15 +1,14 @@
-# llm/ — 경보 분석가 (Claude API, Gemini API, Cursor SDK)
+# llm/ — 경보 분석가 (Gemini API)
 
 경보 한 건 → 설명·근거·신뢰도·대응 권고. 결과 예시는 `eval/results/w14/llm_demo.md`.
 
+이 프로젝트의 LLM 실측은 모두 **Gemini API**(Google AI Studio 직접 호출)로 했다. 코드에는 Claude API와 Cursor SDK 경로도 남아 있지만 쓰지 않는다.
+
 ## 빠른 시작: 키만 넣으면 된다
 ```
-echo '<키>' > ~/.anthropic_key && chmod 600 ~/.anthropic_key     # 또는 export ANTHROPIC_API_KEY=<키>
-bash llm/run.sh
+echo '<키>' > ~/.gemini_key && chmod 600 ~/.gemini_key     # 또는 export GEMINI_API_KEY=<키>
+LLM_PROVIDER=gemini bash llm/run.sh
 ```
-
-Claude를 쓸 수 없으면 Gemini 키 또는 Cursor 키로 대체할 수 있다.
-Gemini는 Google AI Studio의 직접 호출 API다. Cursor는 공식 `cursor-sdk`만 사용한다.
 
 ```
 echo '<키>' > ~/.gemini_key && chmod 600 ~/.gemini_key
@@ -37,7 +36,7 @@ python3 -m unittest tests.test_llm_analyst        # API·네트워크 없이 통
 ```
 - **키**: Claude는 `ANTHROPIC_API_KEY` 또는 `~/.anthropic_key`. Gemini는 `GEMINI_API_KEY`/`GOOGLE_API_KEY` 또는 `~/.gemini_key`. Cursor는 `CURSOR_API_KEY` 또는 `~/.cursor_key`.
   키는 저장소에 두지 않고 출력하지 않는다. 채팅·커밋·로그에 붙이지 말 것.
-- **제공자**: `LLM_PROVIDER=auto|anthropic|gemini|cursor`. 기본 `auto`는 Claude, Gemini, Cursor 순이다.
+- **제공자**: `LLM_PROVIDER=auto|anthropic|gemini|cursor`. 우리는 `gemini`로 고정해 쓴다. 기본 `auto`는 키가 있는 것을 Claude, Gemini, Cursor 순으로 고른다.
 - **모델**: `LLM_MODEL`. Claude 기본 `claude-haiku-5-5`, Gemini 기본 `gemini-3.5-flash-lite`, Cursor 기본 `composer-2.5`. 모델 이름이 틀리면 호출이 실패해 템플릿으로 대체된다.
 - Cursor 경로는 에이전트 호출이라 한 번에 수십 초가 걸릴 수 있다. 실시간 `--llm`은 타임아웃이면 규칙으로 대체된다.
 - Gemini 무료 티어는 분당·하루 호출 한도가 있다. 실시간 실험은 `LLM_MAX_CALLS`를 넉넉히 두고, Flash-Lite를 쓴다.
@@ -55,7 +54,7 @@ python3 -m unittest tests.test_llm_analyst        # API·네트워크 없이 통
 ## 검증 상태
 - 호출 경로(프롬프트·응답 검사·실패 시 대체)는 가짜 클라이언트로 시험했다.
 - 가짜 키로 실제 SDK 호출까지 가 보면 인증 오류가 나고 결과 파일은 쓰이지 않는다.
-- Claude 샘플 7건 실제 응답은 이 PC에서 키가 없어 미검증이다. `eval/results/w14/llm_demo.md`는 템플릿이다.
+- Claude·Cursor 경로는 쓰지 않기로 해 실제 응답을 재지 않았다. `eval/results/w14/llm_demo.md`는 14주차의 템플릿 예시다.
 - 실시간 `--llm` 실측은 `eval/results/w15/llm_live.md`에 있다. Gemini로 ARP 스푸핑 탐지·차단·해제를 1회 확인했다. 공격 7종 실측은 `eval/results/w15/llm_gemini_20261226.md`에 있다.
 
 ## 실시간 탐지 모드 (`llm/detect.py`)

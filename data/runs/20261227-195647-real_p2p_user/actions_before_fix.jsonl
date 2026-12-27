@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1387315384.550617,"action":"block","target":{"mac":"00:00:00:00:00:02","ip":"10.0.0.2","sw":"s1","port":2},"alert_id":"rule-000001","reason":"alert rule-000001 port_scan → drop eth_src=00:00:00:00:00:02,in_port=2 [offline]","expires_ts":null,"ok":true,"install_ms":0.0}
