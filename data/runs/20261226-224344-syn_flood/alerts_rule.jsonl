@@ -1,0 +1,1 @@
+{"v":1,"type":"alert","ts":1798292646.7513602,"alert_id":"rule-000001","detector":"rule","source":"syn_flood","attack":"syn_flood","score":1.0,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.58.55.155","sw":"s1","port":4},"victim":null,"feature_ts":1798292646.4024,"win":5,"summary":"00:00:00:00:00:04가 SYN 34개 (포트 1개) 전송","evidence":{"tcp_syn":34,"dst_ports":1,"dst_ips":1}}

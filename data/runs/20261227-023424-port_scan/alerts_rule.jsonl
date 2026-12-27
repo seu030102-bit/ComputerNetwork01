@@ -1,0 +1,1 @@
+{"v":1,"type":"alert","ts":1798306483.3547986,"alert_id":"rule-000001","detector":"rule","source":"port_scan","attack":"port_scan","score":1.0,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"victim":null,"feature_ts":1798306482.9587014,"win":1,"summary":"00:00:00:00:00:04가 목적지 포트 372개로 스캔","evidence":{"dst_ports":372,"tcp_syn":402,"tcp_rst_in":372}}

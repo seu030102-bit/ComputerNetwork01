@@ -1,0 +1,39 @@
+{
+  "mode": "live",
+  "records": 200,
+  "alerts": 1,
+  "suppressed": 2,
+  "threshold": 0.5,
+  "thresholds_per_attack": {
+    "arp_spoof": 0.95,
+    "dhcp_rogue": 0.95,
+    "dhcp_starve": 0.95,
+    "mac_flood": 0.95,
+    "port_scan": 0.95,
+    "syn_flood": 0.95
+  },
+  "decision_ms": {
+    "n": 200,
+    "mean": 8.209,
+    "median": 7.813,
+    "p95": 11.108,
+    "max": 21.169
+  },
+  "explain_ms": {
+    "n": 0
+  },
+  "alert_delay_ms": {
+    "n": 3,
+    "mean": 425.324,
+    "median": 439.409,
+    "p95": 470.686,
+    "max": 470.686
+  },
+  "feature_lag_ms": {
+    "n": 200,
+    "mean": 344.768,
+    "median": 338.5,
+    "p95": 398.2,
+    "max": 400.5
+  }
+}

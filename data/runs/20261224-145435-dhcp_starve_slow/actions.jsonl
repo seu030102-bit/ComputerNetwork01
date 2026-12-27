@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1798091705.5817335,"action":"block","target":{"mac":null,"ip":null,"sw":"s1","port":4},"alert_id":"ai-000002","reason":"alert ai-000002 dhcp_starve → drop in_port=4 (MAC 미상, 포트 차단)","expires_ts":1798092005.4057252,"ok":true,"install_ms":0.244140625}

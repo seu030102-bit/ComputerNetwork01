@@ -1,0 +1,2 @@
+{"v":1,"type":"label","ts":1798298151.2138093,"attack_id":"a01","attack":"mac_flood","start_ts":1798298130.4156377,"end_ts":1798298151.2138093,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s2","port":4},"target":null,"evasive":false,"params":{"tool":"scapy","rate_fps":500}}
+{"v":1,"type":"label","ts":1798298151.218127,"attack_id":"a02","attack":"mac_flood","start_ts":1798298130.4161036,"end_ts":1798298151.218127,"attacker":{"mac":"00:00:00:00:00:05","ip":"10.0.0.5","sw":"s3","port":7},"target":null,"evasive":false,"params":{"tool":"scapy","rate_fps":500}}

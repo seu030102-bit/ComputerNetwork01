@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1798298953.4459171,"action":"block","target":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"alert_id":"llm-000001","reason":"alert llm-000001 port_scan → drop eth_src=00:00:00:00:00:04,in_port=4","expires_ts":1798299253.3568728,"ok":true,"install_ms":0.3383159637451172}

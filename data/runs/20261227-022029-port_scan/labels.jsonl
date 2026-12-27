@@ -1,0 +1,1 @@
+{"v":1,"type":"label","ts":1798305649.266315,"attack_id":"a01","attack":"port_scan","start_ts":1798305648.8931732,"end_ts":1798305649.266315,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"target":{"mac":"00:00:00:00:00:01","ip":"10.0.0.1","sw":"s1","port":1},"evasive":false,"params":{"tool":"nmap","ports":"1-1000"}}

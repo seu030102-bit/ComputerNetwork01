@@ -1,0 +1,1 @@
+{"alert_id": "rule-000001", "attack": "arp_spoof", "detector": "rule", "alert_ts": 1798300524.9876175, "file": "alert_pcaps/rule-000001.pcap", "start_ts": 1798300518.656682, "end_ts": 1798300529.987617, "packets": 824, "bytes": 2851633}

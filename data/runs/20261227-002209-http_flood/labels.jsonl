@@ -1,0 +1,1 @@
+{"v":1,"type":"label","ts":1798298569.3670866,"attack_id":"a01","attack":"http_flood","start_ts":1798298548.5919266,"end_ts":1798298569.3670866,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"target":{"mac":"00:00:00:00:00:fe","ip":"10.0.0.254","sw":"s1","port":5},"evasive":false,"params":{"tool":"socket","rate_rps":50,"target_port":8000}}
