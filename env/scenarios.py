@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from env.hosts import GATEWAY_IP, by_name
+from env.hosts import GATEWAY_IP
 
 
 @dataclass

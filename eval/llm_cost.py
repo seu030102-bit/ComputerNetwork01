@@ -117,8 +117,8 @@ def render_md(stats: dict, pricing: dict, log_file: Path) -> str:
     lines += [
         "## 호출 요약",
         "",
-        f"| 항목 | 값 |",
-        f"|---|---|",
+        "| 항목 | 값 |",
+        "|---|---|",
         f"| 총 호출 수 | {n} |",
         f"| 성공 | {ok} ({stats['success_rate']:.0%}) |",
         f"| 실패 | {stats['n_fail']} |",

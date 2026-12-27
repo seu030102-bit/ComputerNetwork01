@@ -19,7 +19,6 @@ import csv
 import math
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +50,8 @@ def corr(a: list[float], b: list[float]) -> float | None:
     return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / math.sqrt(va * vb)
 
 
-def users() -> dict[str, list[str]]:
-    """특징 이름 → 쓰는 곳 목록 (소스에서 이름을 찾아 봄)."""
-    out: dict[str, list[str]] = defaultdict(list)
+def users() -> tuple[str, set[str]]:
+    """특징을 쓰는 곳을 찾기 위한 자료: (규칙 소스 코드, AI가 쓰는 특징 이름 집합)."""
     det = (ROOT / "rules" / "detect.py")
     det_src = det.read_text(encoding="utf-8") if det.exists() else ""
     model_feats: set[str] = set()

@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 
 from common.records import read  # noqa: E402
 from model import tune  # noqa: E402
-from model.dataset import FEATURES, all_runs, build, run_info  # noqa: E402
+from model.dataset import FEATURES, all_runs, build  # noqa: E402
 from model.infer import AiDetector  # noqa: E402
 from model.train import keep_rows, make_model  # noqa: E402
 
