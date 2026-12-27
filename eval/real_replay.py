@@ -145,7 +145,8 @@ def _endpoints(pcap: Path, host_ip: bytes, gw_ip: bytes) -> tuple[bytes, bytes, 
     return host_mac, max(rest)[1], macs
 
 
-def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str) -> dict:
+def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str, start: float | None = None) -> dict:
+    """start: 첫 패킷 시각을 이 epoch 초로 옮긴다(시각을 0부터 다시 매겨 공개한 캡처용). None이면 그대로."""
     from env.hosts import by_name, one
     host_mac, gw_mac, macs = _endpoints(src, ip_b(host_ip), ip_b(gw_ip))
     lab, gw, dh = by_name(as_host), one("gateway"), one("dhcp_server")
@@ -153,9 +154,13 @@ def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str) -> dic
                   {ip_b(host_ip): ip_b(lab.ip), ip_b(gw_ip): ip_b(gw.ip)},
                   gw_mac, mac_b(dh.mac), ip_b(dh.ip))
     n, first, last = 0, None, None
+    shift = None
     with open(out, "wb") as fh:
         write_header(fh)
         for ts, d in read_pcap(src):
+            if shift is None:
+                shift = (start - ts) if start is not None else 0.0
+            ts += shift
             write_packet(fh, ts, rw.rewrite(d))
             n += 1
             first = ts if first is None else first
@@ -293,6 +298,8 @@ def main() -> None:
     s.add_argument("--host-ip", required=True)
     s.add_argument("--gw-ip", required=True, help="공유기 IP (캡처에 이 IP가 안 보이면 MAC으로 찾음)")
     s.add_argument("--as", dest="as_host", default="h1")
+    s.add_argument("--start", type=float, default=None,
+                   help="첫 패킷 시각(epoch 초). 시각이 0부터 시작하는 캡처는 원래 날짜로 옮긴다")
     s = sub.add_parser("merge")
     s.add_argument("out", type=Path)
     s.add_argument("srcs", type=Path, nargs="+")
@@ -325,7 +332,7 @@ def main() -> None:
         return
     if a.cmd == "prepare":
         import json
-        print(json.dumps(prepare(a.src, a.out, a.host_ip, a.gw_ip, a.as_host), ensure_ascii=False))
+        print(json.dumps(prepare(a.src, a.out, a.host_ip, a.gw_ip, a.as_host, a.start), ensure_ascii=False))
     elif a.cmd == "merge":
         print(f"{merge(a.out, a.srcs, a.start)}개 패킷 → {a.out}")
     else:
