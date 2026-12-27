@@ -1,10 +1,12 @@
 # AI 기반 LAN 보안 플랫폼: ARP·DHCP 공격 탐지 및 자동 차단
 
+[![단위 테스트](https://github.com/seu030102-bit/ComputerNetwork01/actions/workflows/tests.yml/badge.svg)](https://github.com/seu030102-bit/ComputerNetwork01/actions/workflows/tests.yml)
+
 컴퓨터네트워크 2026-2 팀 프로젝트 · 팀 **파이브 가이즈** (조현성, 김욱, 최대환, 송정훈, 박상언)
 
 가상 LAN에서 ARP 스푸핑, 가짜 DHCP 서버, DNS·HTTP 공격 등 8종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼입니다.
 
-**[최종 보고서](docs/final_report_ko.md)** · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
+**[최종 보고서](docs/final_report_ko.md)** · [실험 원자료 안내](eval/results/README.md) · [문서 안내](docs/README.md) · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
 
 ![시스템 구성도](docs/figures/system.png)
 
@@ -24,6 +26,19 @@
 ![공격 중인 대시보드](docs/figures/dashboard.png)
 
 *스위치 두 대에서 공격자 2명이 동시에 ARP 스푸핑을 하는 중의 대시보드. 두 공격자가 각각 막혔고, 관리자가 버튼으로 풀 수 있습니다.*
+
+## 제안서 대비 결과
+
+[주제 제출문](PROPOSAL.md)에서 약속한 것과 실제 결과입니다. 범위를 바꾼 이유는 보고서 2절에 있습니다.
+
+| 제안서의 약속 | 결과 | 근거 |
+|---|---|---|
+| ARP 스푸핑부터 재현해 가짜 DHCP, 웹(DNS·HTTP) 공격까지 단계적으로 넓힘 | 달성. 공격 8종과 느린·섞인 회피 변형 | 보고서 4.1·4.4절, `env/attacks/` |
+| Scapy로 실시간 캡처해 ARP·DHCP·플로우 특징 추출 | 달성. 1초·5초 창 특징, 초당 2만 패킷까지 손실 없음 | 보고서 3절·4.7절, `capture/` |
+| 공개 데이터셋(Kitsune)과 직접 수집 트래픽으로 AI 학습 | **바꿈.** 직접 수집한 실험망 데이터로만 학습하고 Kitsune는 외부 확인용으로 씀 | 보고서 2절, [`model/README.md`](model/README.md) |
+| AI와 규칙의 탐지율·오탐률·탐지 시간 비교 | 달성. 규칙만 33/42, 규칙 또는 AI 42/42·틀린 경보 0, 알고리즘 3종 비교 | 보고서 4.1·4.6절, 부록 A·K |
+| 공격 종류와 판단 근거를 실시간으로 보여 주는 웹 플랫폼 | 달성. Streamlit 대시보드(근거, 차단 상태, 해제 버튼, 사건 보고서) | [`dashboard/README.md`](dashboard/README.md) |
+| SDN 컨트롤러로 공격자 자동 차단 | 달성. 기본 6종 30/30, 확장 장면 45/45 차단, 막으면 피해가 줄어듦을 측정 | 보고서 4.2·4.5절, `sdn/` |
 
 ## 빠른 시작
 
