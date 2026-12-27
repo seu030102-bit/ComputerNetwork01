@@ -40,6 +40,7 @@
 | [w11/](w11), [w11_rules.md](w11_rules.md) | 11주차 규칙 탐지 첫 평가 |
 | [w13/](w13) | 13주차 146회 수집과 규칙·AI·혼합 비교 1차본 |
 | [w14/](w14) | 회피 공격을 넣은 비교 2차본, 대응 시간, 라벨 보정 |
-| [demo/](demo), [summary.md](summary.md), [showcase/](showcase) | 시연용 소규모 실험 보고서 |
+| [summary.md](summary.md), [showcase/](showcase) | 시연용 소규모 실험 보고서 |
+| `demo/` | `run_demo.sh`가 실행할 때마다 새로 쓰는 시연 출력이라 제출 압축본에는 넣지 않음 |
 
 각 주차 폴더의 `report.html`은 `eval/report.py`가 만든 그림 보고서입니다.
