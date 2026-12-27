@@ -19,9 +19,9 @@ H4 = endpoint("00:00:00:00:00:04", "10.0.0.4", "s2", 4)
 H5 = endpoint("00:00:00:00:00:05", "10.0.0.5", "s3", 7)
 
 
-def in_multi(code: str) -> str:
+def in_multi(code: str, topo: str = "multi") -> str:
     """LAB_TOPO는 import 시점에 정해지므로 새 프로세스에서 확인."""
-    env = {**os.environ, "LAB_TOPO": "multi", "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "LAB_TOPO": topo, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"}
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                        env=env, cwd=ROOT, encoding="utf-8")
     if r.returncode:
@@ -50,6 +50,54 @@ class TestTopology(unittest.TestCase):
         mirrors = [ln for ln in out.splitlines() if "create mirror" in ln]
         self.assertEqual(len(mirrors), 3)
         self.assertFalse([m for m in mirrors if "eth10" in m or "eth11" in m or "select-all" in m])
+
+
+class TestLargeTopology(unittest.TestCase):
+    """규모 확장 시험용 망(LAB_TOPO=large): 스위치 10대 트리, 정상 PC 40대 추가."""
+
+    def setUp(self):
+        out = in_multi(
+            "import json;from env.hosts import *;"
+            "print(json.dumps([[[h.name,h.role,h.mac,h.ip,h.sw,h.port] for h in HOSTS],SWITCHES,TRUNKS,"
+            "{s:sorted(trunk_ports(s)) for s in SWITCHES}]))", "large")
+        self.hosts, self.sws, self.trunks, self.tports = json.loads(out)
+
+    def test_size_and_unique_addresses(self):
+        self.assertEqual((len(self.sws), len(self.hosts)), (10, 47))
+        for col in (0, 2, 3):
+            self.assertEqual(len({h[col] for h in self.hosts}), 47)
+        pool = [int(h[3].rsplit(".", 1)[1]) for h in self.hosts if h[0].startswith("c")]
+        self.assertTrue(all(10 <= x < 100 for x in pool))        # DHCP 풀(.100~.150)과 겹치지 않음
+
+    def test_ports_unique_and_not_trunks(self):
+        ports = [(h[4], h[5]) for h in self.hosts]
+        self.assertEqual(len(set(ports)), len(ports))
+        self.assertFalse([p for p in ports if p[1] in self.tports[p[0]]])
+        self.assertEqual({h[4] for h in self.hosts}, set(self.sws))   # 모든 스위치에 호스트가 있어 미러가 생긴다
+
+    def test_switches_form_a_tree(self):
+        self.assertEqual(len(self.trunks), len(self.sws) - 1)
+        seen, todo = {"s1"}, ["s1"]
+        while todo:
+            s = todo.pop()
+            for a, _pa, b, _pb in self.trunks:
+                for x, y in ((a, b), (b, a)):
+                    if x == s and y not in seen:
+                        seen.add(y)
+                        todo.append(y)
+        self.assertEqual(seen, set(self.sws))                     # 이어져 있고, 링크 수가 n-1이라 고리가 없다
+
+    def test_large_scenarios_use_large_topology(self):
+        from env.scenarios import LARGE, SCENARIOS
+        self.assertIn("large_normal_5min", LARGE)
+        self.assertTrue(all(SCENARIOS[n].topo == "large" for n in LARGE))
+        self.assertEqual(SCENARIOS["large_two_arp"].also[0].attacker, "h5")
+
+    @unittest.skipUnless(importlib.util.find_spec("mininet"), "Mininet 없음 (GitHub 자동 테스트)")
+    def test_far_pairs_are_checked(self):
+        out = in_multi("from env.run import innocent_pairs;print(innocent_pairs())", "large")
+        self.assertIn("'gw'", out)
+        self.assertGreater(out.count("('c"), 2)
 
 
 class TestJudgeMany(unittest.TestCase):

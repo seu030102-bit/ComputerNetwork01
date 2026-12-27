@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1798356439.5818975,"action":"block","target":{"mac":null,"ip":null,"sw":"s2","port":4},"alert_id":"rule-000001","reason":"alert rule-000001 mac_flood → drop in_port=4 (MAC 미상, 포트 차단)","expires_ts":1798356739.3842094,"ok":true,"install_ms":0.11301040649414062}

@@ -5,7 +5,7 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `runs/` | 실험 1회당 폴더 하나(489개, 12월 21~27일). `labels.jsonl`(공격 시각·공격자), `features_1s.jsonl`·`features_5s.jsonl`(1초·5초 특징), `alerts_*.jsonl`(규칙·AI·LLM 경보), `actions.jsonl`(SDN 차단·해제), `meta.json`(실험 설정). 피해 측정 실험에는 `impact.ndjson`도 있다 |
+| `runs/` | 실험 1회당 폴더 하나(532개, 12월 21~27일. 이름이 `large_`인 43개는 규모 확장 시험이라 패킷 파일을 처음부터 저장하지 않았다). `labels.jsonl`(공격 시각·공격자), `features_1s.jsonl`·`features_5s.jsonl`(1초·5초 특징), `alerts_*.jsonl`(규칙·AI·LLM 경보), `actions.jsonl`(SDN 차단·해제), `meta.json`(실험 설정). 피해 측정 실험에는 `impact.ndjson`도 있다 |
 | `normal_baseline/` | 공격 없이 정상 트래픽만 흘린 실험 (4.3절) |
 | `demo_logs/` | 반복 리허설 결과 표. 12월 27일 표는 `eval/results/w15/rehearsals/`에 있다 |
 

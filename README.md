@@ -6,7 +6,7 @@
 
 가상 LAN에서 ARP 스푸핑, 가짜 DHCP 서버, DNS·HTTP 공격 등 8종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼입니다.
 
-**[최종 보고서](docs/final_report_ko.md)** · [실험 원자료 안내](eval/results/README.md) · [실험 기록 489회](data/README.md) · [문서 안내](docs/README.md) · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
+**[최종 보고서](docs/final_report_ko.md)** · [실험 원자료 안내](eval/results/README.md) · [실험 기록 532회](data/README.md) · [문서 안내](docs/README.md) · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
 
 ![시스템 구성도](docs/figures/system.png)
 
@@ -17,6 +17,7 @@
 | 기본 공격 6종을 실시간으로 막는가 | 60/60회 차단(공격마다 10회), 중앙값 1.5~3.6초 |
 | 규칙을 피하는 느린·섞인 공격은 | 평가 데이터에서 규칙만 33/42, **규칙+AI 42/42** (학습하지 않은 유형은 36/42) |
 | DNS·HTTP 공격, 스위치 3대, 공격자 2명은 | 9개 장면 45/45회 차단, 정상 통신 유지 |
+| 망을 키워도 되는가 | 스위치 10대·호스트 47대에서 41/41회 통과(공격 7종, 정상 5분), 정상 통신 360/360. [부록 O](eval/results/w15/scale_20261227.md) |
 | 정상 기기를 잘못 막지 않는가 | 최종 코드로 정상 트래픽 60분 동안 규칙·AI·이상 알림 0건, 동시 접속한 171대에서 잘못 막은 포트 0 (170대가 30초 안에 주소를 받음) |
 | 막으면 피해가 줄어드는가 | ARP 스푸핑 중 피해자 웹 접속 **0% → 100%**, 가짜 게이트웨이를 받은 새 기기 **15/15 → 0/15** (각 5회). [재생 페이지](eval/results/w15/damage_replay.html) |
 | 처음 보는 공격은 | 분류 AI는 놓침(0/42). '알 수 없는 이상' 알림으로 33/42, 배운 적 없는 DNS·HTTP 19/19 (차단하지 않고 알림만) |
@@ -79,6 +80,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | 공격 재현 | ARP 스푸핑, MAC 플러딩, 가짜 DHCP 서버, DHCP 고갈, 포트 스캔, SYN flood와 느린·섞인 회피 변형을 Mininet에서 구현해 13주차까지 146회 실험 |
 | DNS 스푸핑, HTTP 공격 | 위조 DNS 응답과 HTTP 플러드, 각각의 느린 변형을 규칙으로 탐지해 20/20 차단. 배포한 AI는 이 공격을 학습하지 않음 (`eval/results/w15/ext_scenes_20261226.md`) |
 | 여러 스위치, 동시 공격 | 스위치 3대에서 공격자 2명까지 25/25 차단, 정상 통신 유지 (`env/rehearsal.py --set multi`) |
+| 규모 확장 | 스위치 10대·호스트 47대에서 공격 7종 36/36 차단, 정상 5분 5회 경보 0 (`env/rehearsal.py --set large`, `eval/scale_table.py`) |
 | AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀 (`model/README.md`) |
 | 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 4.1절 |
 | 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |

@@ -317,3 +317,22 @@ _multi("multi_two_flood", "mac_flood", "mac_flood")
 _multi("multi_syn_dhcp", "syn_flood", "dhcp_starve")
 _multi("multi_dns_http", "dns_spoof", "http_flood")
 _multi("multi_dhcp_join_6", "dhcp_join_6")      # 정상 대조: 막으면 오탐
+
+# ── 규모 확장: 스위치 10대(3단 트리), 정상 PC 43대 (LAB_TOPO=large) ─────────────
+# 공격 설정은 기본 시나리오 그대로이고, 공격자 h4는 s2, 피해자 h1·게이트웨이는 s1에 있다.
+LARGE: list[str] = []
+
+
+def _large(name: str, base: str, **change) -> None:
+    SCENARIOS[name] = replace(SCENARIOS[base], name=name, topo="large", cooldown=10.0, **change)
+    LARGE.append(name)
+
+
+for _base in ("arp_spoof", "mac_flood", "dhcp_starve", "dhcp_rogue", "port_scan", "syn_flood"):
+    _large(f"large_{_base}", _base)
+_large("large_two_arp", "arp_spoof",
+       also=(replace(SCENARIOS["arp_spoof"], attacker="h5", target="h3",
+                     args=["--spoof-ip", GATEWAY_IP, "--victim-ip", "10.0.0.3", "--rate", "2"]),))
+# 정상 대조 5분: 정상 PC 43대의 평소 트래픽에 새 기기 2대가 2분 안에 접속한다. 오탐과 부하를 함께 잰다
+_large("large_normal_5min", "normal_10min", attack_dur=285.0,
+       args=["--devices", "2", "--spread", "120"])

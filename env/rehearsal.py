@@ -72,6 +72,16 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("multi_dns_http", "block", "DNS 스푸핑과 HTTP 플러드를 동시에"),
         ("multi_dhcp_join_6", "quiet", "정상 기기 6대 동시 접속 → 막지 않아야 함"),
     ],
+    "large": [
+        ("large_normal_5min", "quiet", "스위치 10대·정상 PC 43대에서 5분 동안 정상 트래픽만 → 막지 않아야 함"),
+        ("large_arp_spoof", "block", "큰 망에서 ARP 스푸핑"),
+        ("large_mac_flood", "block", "큰 망에서 MAC 플러딩 (포트 차단)"),
+        ("large_dhcp_starve", "block", "큰 망에서 DHCP 고갈 (포트 차단)"),
+        ("large_dhcp_rogue", "block", "큰 망에서 가짜 DHCP"),
+        ("large_port_scan", "block", "큰 망에서 포트 스캔"),
+        ("large_syn_flood", "block", "큰 망에서 SYN flood"),
+        ("large_two_arp", "block", "큰 망에서 공격자 2명이 동시에 ARP 스푸핑"),
+    ],
     "join": [
         ("dhcp_join_3", "quiet", "정상 기기 3대가 한 포트에서 동시에 DHCP 접속 → 막지 않아야 함"),
         ("dhcp_join_6", "quiet", "정상 기기 6대 동시 접속 → 막지 않아야 함"),

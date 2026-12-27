@@ -66,8 +66,10 @@ class TestBlockSpec(unittest.TestCase):
 
     def test_dpid_map(self):
         self.assertEqual(dpid_for("s1"), 1)
+        self.assertEqual((dpid_for("s4"), dpid_for("s10"), dpid_for("10")), (4, 10, 10))   # 큰 망(스위치 10대)
+        self.assertIsNone(dpid_for("gw"))
         self.assertEqual(dpid_for("1"), 1)
-        self.assertIsNone(dpid_for("s9"))
+        self.assertIsNone(dpid_for("sw-a"))
 
 
 class TestActionRecord(unittest.TestCase):

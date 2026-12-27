@@ -12,8 +12,8 @@ import os
 from dataclasses import dataclass, replace
 
 SWITCH = "s1"
-# 토폴로지: single(기본, 스위치 1대) | multi(스위치 3대). 컨트롤러·캡처·실험이 같은 값을 봐야 하므로
-# 환경변수로 정하고 자식 프로세스가 물려받는다 (run_demo.sh가 multi_* 시나리오에서 설정).
+# 토폴로지: single(기본, 스위치 1대) | multi(스위치 3대) | large(스위치 10대, 정상 PC 40대 추가). 컨트롤러·캡처·실험이 같은 값을 봐야 하므로
+# 환경변수로 정하고 자식 프로세스가 물려받는다 (run_demo.sh가 multi_*·large_* 시나리오에서 설정).
 TOPO = os.environ.get("LAB_TOPO", "single")
 SUBNET = "10.0.0.0/24"
 PREFIX = 24
@@ -53,8 +53,27 @@ if TOPO == "multi":
     HOSTS = [replace(h, sw=_PLACE.get(h.name, SWITCH)) for h in HOSTS]
     SWITCHES = ["s1", "s2", "s3"]
     TRUNKS = [("s1", 10, "s2", 10), ("s1", 11, "s3", 10)]
+elif TOPO == "large":
+    # 규모 확장 시험: 스위치 10대를 3단 트리로 잇는다. s1(중심) 아래 s2·s3·s4, 그 아래 s5~s10.
+    # 기본 호스트는 multi와 같은 자리(h2·h4는 s2, h3·h5는 s3)이고, 정상 PC c01~cNN을 s2~s10에 고르게 더한다.
+    # 가장 먼 두 호스트 사이(s5 → s2 → s1 → s4 → s10)는 스위치 5대를 지난다.
+    _PLACE = {"h2": "s2", "h4": "s2", "h3": "s3", "h5": "s3"}
+    HOSTS = [replace(h, sw=_PLACE.get(h.name, SWITCH)) for h in HOSTS]
+    SWITCHES = [f"s{i}" for i in range(1, 11)]
+    TRUNKS = [("s1", 10, "s2", 10), ("s1", 11, "s3", 10), ("s1", 12, "s4", 10),
+              ("s2", 11, "s5", 10), ("s2", 12, "s6", 10), ("s3", 11, "s7", 10),
+              ("s3", 12, "s8", 10), ("s4", 11, "s9", 10), ("s4", 12, "s10", 10)]
+    _N = int(os.environ.get("LAB_LARGE_CLIENTS", "40"))
+    if not 1 <= _N <= 80:
+        raise ValueError(f"LAB_LARGE_CLIENTS는 1~80: {_N}")       # IP .10~.89: DHCP 풀(.100~)과 겹치지 않게
+    _used: dict[str, int] = {}
+    for _i in range(1, _N + 1):
+        _sw = SWITCHES[1 + (_i - 1) % 9]                              # s2, s3, ..., s10 차례로
+        _used[_sw] = _used.get(_sw, 0) + 1
+        HOSTS.append(HostSpec(f"c{_i:02d}", "client", f"00:00:00:00:01:{_i:02x}", f"10.0.0.{9 + _i}",
+                              20 + _used[_sw], _sw))
 elif TOPO != "single":
-    raise ValueError(f"LAB_TOPO는 single 또는 multi: {TOPO!r}")
+    raise ValueError(f"LAB_TOPO는 single, multi, large 중 하나: {TOPO!r}")
 
 
 def trunk_ports(sw: str) -> set[int]:
