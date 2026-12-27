@@ -82,7 +82,7 @@ sudo python3 env/rehearsal.py --set ai --repeat 3   # AI 장면 3회 (장면당 
 |---|---|
 | 사전 차단: 위조 ARP가 처음부터 막힘 | 사전 차단이 `main`에 머지되고, 정상 통신 뒤의 위조 ARP와 게이트웨이 선점 상황까지 라이브로 확인 |
 | 규칙이 놓친 공격을 AI가 탐지 | 장면 5로 반영됨. 촬영 전 `--set ai --repeat 3` 전부 통과 |
-| LLM 분석가 설명 | `llm/analyst.py`가 Claude API로 경보 한 건의 설명·근거·권고를 만듦. **실제 응답 검증 후에만** 영상에 넣음 (`eval/results/w14/llm_demo.md`의 작성자가 `llm`인지 확인) |
+| LLM 분석가 설명 | `llm/analyst.py`가 Gemini API로 경보 한 건의 설명·근거·권고를 만듦. **실제 응답 검증 후에만** 영상에 넣음 (`eval/results/w14/llm_demo.md`의 작성자가 `llm`인지 확인) |
 
 ## 5. 촬영과 대안
 
