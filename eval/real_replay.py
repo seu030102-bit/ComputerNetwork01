@@ -170,7 +170,7 @@ def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str, start:
                 shift = (start - ts) if start is not None else 0.0
             p = parse(ts, d)
             # 공유기가 아닌 LAN 기기가 이 PC에 DNS 응답을 보냈으면 그 망의 DNS 서버다 (운영자가 등록할 대상)
-            if p is not None and p.dns_qr == 1 and p.ip_dst == host_ip and d[6:12] != gw_mac:
+            if p is not None and p.dns_qr == 1 and p.udp_sport == 53 and p.ip_dst == host_ip and d[6:12] != gw_mac:
                 lan_dns[p.smac] = lan_dns.get(p.smac, 0) + 1
             ts += shift
             write_packet(fh, ts, rw.rewrite(d))

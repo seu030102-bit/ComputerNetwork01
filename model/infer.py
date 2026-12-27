@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,10 @@ DEDUP_SEC = 10.0
 
 
 SPOOFED_MAC_ATTACKS = ("dhcp_starve", "mac_flood")
+# 가짜 MAC 공격은 처음 보는 MAC을 계속 만든다. 등록되지 않은 MAC에 이 판정을 내리려면 그 MAC이 최근에 처음 나타났고,
+# 최근 NEW_MAC_SEC초 안에 처음 나타난 MAC이 NEW_MAC_MIN개 이상이어야 한다 (실제 LAN의 오래 있던 기기가 주소를 다시 요청한 것, 부록 Q)
+NEW_MAC_SEC = 60.0
+NEW_MAC_MIN = 3
 
 
 class AiDetector:
@@ -49,6 +54,8 @@ class AiDetector:
         from model.dataset import Context, uses_context
         self.transform = bundle.get("transform")
         self.ctx = Context() if uses_context(self.feats) else None
+        self.first_seen: dict[str, float] = {}      # 등록되지 않은 MAC → 처음 본 시각
+        self.new_times: deque = deque()             # 최근 NEW_MAC_SEC초 안에 처음 본 MAC의 시각
         if single_thread and hasattr(self.clf, "n_jobs"):
             # 한 줄씩 판정할 때는 병렬 작업 분배 비용이 판정보다 커서 1스레드가 빠름
             self.clf.set_params(n_jobs=1)
@@ -98,6 +105,8 @@ class AiDetector:
         self.known = known
         self.last.clear()
         self.seq = 0
+        self.first_seen.clear()
+        self.new_times.clear()
         if self.ctx is not None:
             self.ctx = Context(legit_dhcp)
 
@@ -120,8 +129,20 @@ class AiDetector:
         import numpy as np
         return self.clf.predict_proba(np.array(rows, dtype=float))
 
+    def note_mac(self, rec: dict) -> None:
+        """등록되지 않은 MAC이 처음 나타난 시각을 기록 (모든 기록에 대해, 시각순으로)."""
+        mac = ((rec.get("host") or {}).get("mac") or "").lower()
+        ts = float(rec["ts"])
+        if mac and self.known is not None and mac not in self.known and mac not in self.first_seen:
+            self.first_seen[mac] = ts
+            self.new_times.append(ts)
+        while self.new_times and self.new_times[0] < ts - NEW_MAC_SEC:
+            self.new_times.popleft()
+
     def decide(self, rec: dict, pr, x: list[float], alert_ts: float) -> dict | None:
-        """확률 한 줄 → 경보(또는 None). 임계치·가짜 MAC·10초 중복 제거를 적용."""
+        """확률 한 줄 → 경보(또는 None). 임계치·가짜 MAC·10초 중복 제거를 적용. 기록마다 시각순으로 부른다."""
+        if rec.get("type", "feat_host") == "feat_host":
+            self.note_mac(rec)
         best, best_p = None, 0.0
         for ci, c in enumerate(self.classes):
             if c != "normal" and pr[ci] > best_p:       # normal을 제외한 최고 확률 공격
@@ -135,6 +156,10 @@ class AiDetector:
                 and (host.get("mac") or "").lower() in self.known):
             return None
         if self.known is not None and host["mac"] not in self.known:
+            if best in SPOOFED_MAC_ATTACKS:
+                first = self.first_seen.get((host.get("mac") or "").lower(), float("-inf"))
+                if first < rec["ts"] - NEW_MAC_SEC or len(self.new_times) < NEW_MAC_MIN:
+                    return None
             host = {**host, "mac": None, "ip": None}
         key = (best, host["mac"])
         if self.last.get(key, -1e9) > rec["ts"] - DEDUP_SEC:

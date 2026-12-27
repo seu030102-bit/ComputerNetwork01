@@ -103,6 +103,8 @@ class RunCache:
         det.known, det.thresholds = self.known, thresholds
         det.last.clear()
         det.seq = 0
+        det.first_seen.clear()
+        det.new_times.clear()
         out = []
         for r, pr, x in zip(self.recs, self.P, self.X):
             a = det.decide(r, pr, x, alert_ts=r["ts"])

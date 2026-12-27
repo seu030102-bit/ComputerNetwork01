@@ -105,12 +105,31 @@ class TestLiveAi(unittest.TestCase):
         rec = feat(H1, T, pkts=1, bytes=60)
         self.assertIsNone(det.decide(rec, [1.0 if c == "mac_flood" else 0.0 for c in det.classes],
                                      det.vector(rec), alert_ts=T))
-        fake = feat(FAKE, T, pkts=1, bytes=60)
-        a = det.decide(fake, [1.0 if c == "mac_flood" else 0.0 for c in det.classes], det.vector(fake), alert_ts=T)
+        a = None
+        for i in range(3):                      # 가짜 MAC 플러드: 처음 보는 MAC이 잇달아 나타남
+            fake = feat(endpoint(f"de:ad:be:ef:01:0{i}", None, None, None), T + i * 0.1, pkts=1, bytes=60)
+            a = det.decide(fake, [1.0 if c == "mac_flood" else 0.0 for c in det.classes],
+                           det.vector(fake), alert_ts=T) or a
         self.assertEqual(a["attack"], "mac_flood")
+
+    def test_long_present_unregistered_device_is_not_dhcp_starve(self):
+        # 실제 LAN(CTU-18): 등록되지 않았지만 몇 시간째 있던 기기가 주소를 다시 요청했다 → 가짜 MAC 공격이 아님 (부록 Q)
+        from model.infer import AiDetector
+        det = AiDetector(self.model, 0.5, {ATK["mac"], H1["mac"]})
+        det.explain = False
+        pr = [1.0 if c == "mac_flood" else 0.0 for c in det.classes]
+        phones = [endpoint(f"a4:5e:60:00:00:0{i}", None, None, None) for i in range(4)]
+        for i, ph in enumerate(phones):         # 처음 나타난 뒤
+            r = feat(ph, T + i, pkts=5, bytes=600)
+            det.decide(r, pr, det.vector(r), alert_ts=T)
+        late = feat(phones[0], T + 3600, pkts=1, bytes=342)
+        self.assertIsNone(det.decide(late, pr, det.vector(late), alert_ts=T + 3600))
 
     def test_fake_mac_unattributed_and_dedup(self):
         live = self.live()
+        for i in range(2):                      # 처음 보는 MAC 2개까지는 판정하지 않음
+            self.assertIsNone(live.feed(feat(endpoint(f"de:ad:be:ef:01:0{i}", None, None, None),
+                                             T + 0.5 + i * 0.1, pkts=1, bytes=60)))
         a = live.feed(feat(FAKE, T + 1, pkts=1, bytes=60))
         self.assertEqual(a["attack"], "mac_flood")
         self.assertIsNone(a["attacker"]["mac"])
