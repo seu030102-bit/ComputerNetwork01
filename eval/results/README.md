@@ -8,7 +8,7 @@
 | 부록 | 파일 | 내용 |
 |---|---|---|
 | A | [w15/rules_current.md](w15/rules_current.md) | 현재 규칙으로 146회 재평가, 최종 판정 기준(규칙 또는 AI) 비교 |
-| B | [w15/live_repeat_20261227_stats.md](w15/live_repeat_20261227_stats.md) | 최종 코드의 실시간 반복 실험 통계 (59개 장면) |
+| B | [w15/live_repeat_20261227_stats.md](w15/live_repeat_20261227_stats.md) | 최종 코드의 실시간 반복 실험 통계 (실행 99회, 기본 8개 장면은 10회씩) |
 | C | [w15/llm_gemini_20261226.md](w15/llm_gemini_20261226.md) | LLM 7종 첫 실측과 차단 해제 결함 |
 | D | [w15/dhcp_join.md](w15/dhcp_join.md) | 정상 기기 동시 접속과 DHCP 포트 판별 |
 | E | [w15/live_repeat_appendix.md](w15/live_repeat_appendix.md) | 날짜별 실시간 실험 원본 기록 |

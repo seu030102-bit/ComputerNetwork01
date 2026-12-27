@@ -64,6 +64,21 @@ class StatsTest(unittest.TestCase):
             self.assertIn("3/3 (44–100%)", text)
             self.assertIn("| 0 |", text)
 
+    def test_pool_merges_same_scene_across_tables(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            head = "| 장면 | 기대 | 판정 | 경보 | 탐지(초) | 차단(초) | 메모 | 실험 폴더 |\n|---|---|---|---|---|---|---|---|\n"
+            mds = []
+            for k in range(2):
+                runs = [mk(root, f"2026122{k}-10{i:02d}00-arp_spoof", rule=[1.5], blocks=[1.6]) for i in range(5)]
+                md = root / f"rehearsal-{k}.md"
+                md.write_text(head + "".join(f"| arp_spoof | block | 통과 | 1 | 1.5 | 1.6 | - | {r} |\n" for r in runs))
+                mds.append(md)
+            text = "\n".join(summarize_md(mds, root, "두 표 합침"))
+            self.assertIn("### 두 표 합침", text)
+            self.assertIn("| arp_spoof | block | 10 | 10/10 (72–100%)", text)
+            self.assertIn("### `rehearsal-0.md`", "\n".join(summarize_md(mds[0], root)))
+
     def test_submission_zip_includes_batch_normal_layout(self):
         base = ("data", "normal_baseline")
         self.assertTrue(curated_run_record(Path(*base, "20261224-152006", "20261224-152006-normal", "labels.jsonl")))
