@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1798316491.0373843,"action":"block","target":{"mac":"00:00:00:00:00:04","ip":"10.225.108.123","sw":"s1","port":4},"alert_id":"ai-000001","reason":"alert ai-000001 syn_flood → drop eth_src=00:00:00:00:00:04,in_port=4","expires_ts":1798316790.880554,"ok":true,"install_ms":0.5588531494140625}

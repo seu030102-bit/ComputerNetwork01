@@ -1,0 +1,1 @@
+{"v":1,"type":"label","ts":1798346345.9925785,"attack_id":"a01","attack":"mac_flood","start_ts":1798346285.3799398,"end_ts":1798346345.9925785,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"target":null,"evasive":true,"params":{"tool":"scapy","rate_fps":20,"evasion":"low-rate"}}

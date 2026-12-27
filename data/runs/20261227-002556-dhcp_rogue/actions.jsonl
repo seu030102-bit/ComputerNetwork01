@@ -1,0 +1,1 @@
+{"v":1,"type":"action","ts":1798298779.9269676,"action":"block","target":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"alert_id":"llm-000001","reason":"alert llm-000001 dhcp_rogue → drop eth_src=00:00:00:00:00:04,in_port=4","expires_ts":1798299079.8985035,"ok":true,"install_ms":0.41222572326660156}

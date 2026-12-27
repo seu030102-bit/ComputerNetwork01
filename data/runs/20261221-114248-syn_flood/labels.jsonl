@@ -1,0 +1,1 @@
+{"v":1,"type":"label","ts":1797821007.016794,"attack_id":"a01","attack":"syn_flood","start_ts":1797820986.0499432,"end_ts":1797821007.016794,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"target":{"mac":"00:00:00:00:00:01","ip":"10.0.0.1","sw":"s1","port":1},"evasive":false,"params":{"tool":"scapy","rate_pps":200,"target_port":80}}

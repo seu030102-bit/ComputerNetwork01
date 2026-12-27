@@ -1,0 +1,2 @@
+{"v":1,"type":"action","ts":1798296768.405513,"action":"block","target":{"mac":null,"ip":null,"sw":"s2","port":4},"alert_id":"rule-000001","reason":"alert rule-000001 mac_flood → drop in_port=4 (MAC 미상, 포트 차단)","expires_ts":1798297068.3704703,"ok":true,"install_ms":0.2071857452392578}
+{"v":1,"type":"action","ts":1798296768.4063964,"action":"block","target":{"mac":null,"ip":null,"sw":"s3","port":7},"alert_id":"rule-000001","reason":"alert rule-000001 mac_flood → drop in_port=7 (MAC 미상, 포트 차단)","expires_ts":1798297068.3704703,"ok":true,"install_ms":0.20122528076171875}

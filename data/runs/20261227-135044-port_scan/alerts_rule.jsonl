@@ -1,0 +1,1 @@
+{"v":1,"type":"alert","ts":1798347063.9857373,"alert_id":"rule-000001","detector":"rule","source":"port_scan","attack":"port_scan","score":1.0,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"victim":null,"feature_ts":1798347063.666974,"win":1,"summary":"00:00:00:00:00:04가 목적지 포트 1000개로 스캔","evidence":{"dst_ports":1000,"tcp_syn":1030,"tcp_rst_in":1000}}

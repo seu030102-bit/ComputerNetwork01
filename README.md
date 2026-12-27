@@ -6,7 +6,7 @@
 
 가상 LAN에서 ARP 스푸핑, 가짜 DHCP 서버, DNS·HTTP 공격 등 8종을 재현하고, 패킷을 실시간으로 분석해 **탐지하고 스위치에서 자동으로 차단**하는 플랫폼입니다.
 
-**[최종 보고서](docs/final_report_ko.md)** · [실험 원자료 안내](eval/results/README.md) · [문서 안내](docs/README.md) · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
+**[최종 보고서](docs/final_report_ko.md)** · [실험 원자료 안내](eval/results/README.md) · [실험 기록 489회](data/README.md) · [문서 안내](docs/README.md) · [시연 대본](docs/demo.md) · [설치 방법](env/README.md) · [주제 제출문](PROPOSAL.md)
 
 ![시스템 구성도](docs/figures/system.png)
 

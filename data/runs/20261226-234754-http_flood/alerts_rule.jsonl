@@ -1,0 +1,1 @@
+{"v":1,"type":"alert","ts":1798296493.181377,"alert_id":"rule-000001","detector":"rule","source":"http_flood","attack":"http_flood","score":1.0,"attacker":{"mac":"00:00:00:00:00:04","ip":"10.0.0.4","sw":"s1","port":4},"victim":null,"feature_ts":1798296492.8714042,"win":1,"summary":"00:00:00:00:00:04가 1초 동안 HTTP 요청 50개 전송","evidence":{"http_req":50,"tcp_syn":50,"dst_ports":1}}
