@@ -50,6 +50,9 @@ PORT_SCAN_SLOW_UNIQUE_PORTS = 40
 PORT_SCAN_SLOW_MIN_SYN = 35
 HTTP_FLOOD_REQ = 20         # 1초 창
 HTTP_FLOOD_5S_REQ = 15      # 5초 창: 저속 플러드
+# 목적지 한 곳당 평균. 폭주·스캔은 대상 한두 곳에 몰리고, 실제 웹 탐색·P2P는 수십 곳에 몇 개씩 흩어진다.
+# 실험 공격 창은 모두 대상 1~3곳(SYN 6개/곳 이상), 실제 사용자 캡처의 오탐 창은 9~65곳(2.8개/곳 이하) (부록 P)
+PER_DST_MIN = 5
 DEDUP_SEC = 10.0
 HTTP_RETRY_SEC = 60.0
 
@@ -230,7 +233,9 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
 
     # R9: HTTP 플러드. 요청마다 연결을 새로 맺어 SYN도 많으므로 R7보다 먼저 본다.
     http_req = int(r.get("http_req") or 0)
-    if http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ):
+    dst_ips = max(1, int(r.get("dst_ips") or 0))
+    if (http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ)
+            and http_req >= PER_DST_MIN * dst_ips):
         if dedup.allow(("http_flood", mac), r["ts"]):
             return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
                        summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
@@ -241,7 +246,8 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
             return None
 
     # R6: 포트 스캔 (목적지 포트 폭증 + SYN도 어느 정도)
-    if dst_ports >= PORT_SCAN_DST_PORTS and tcp_syn >= PORT_SCAN_MIN_SYN:
+    if (dst_ports >= PORT_SCAN_DST_PORTS and tcp_syn >= PORT_SCAN_MIN_SYN
+            and dst_ports >= PER_DST_MIN * dst_ips):
         if dedup.allow(("port_scan", mac), r["ts"]):
             return _mk(r, host, "port_scan", attack="port_scan", score=1.0,
                        summary=f"{mac}가 목적지 포트 {dst_ports}개로 스캔",
@@ -253,7 +259,7 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
 
     # R7: SYN flood (SYN 많음 + 포트 소수 → 스캔과 구분)
     if (not http_retry and tcp_syn >= SYN_FLOOD_TCP_SYN
-            and dst_ports <= SYN_FLOOD_MAX_PORTS):
+            and dst_ports <= SYN_FLOOD_MAX_PORTS and tcp_syn >= PER_DST_MIN * dst_ips):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood", attack="syn_flood", score=1.0,
                        summary=f"{mac}가 SYN {tcp_syn}개 "
@@ -264,7 +270,7 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     # R7b: 저속 SYN flood. 5초 창에서 기존 단일창 기준(25)을 넘지 않는
     # 공격을 검증된 정상 대조와 분리한다. 큰 임계치는 기존 R7이 담당한다.
     if (not http_retry and r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
-            and dst_ports <= SYN_FLOOD_MAX_PORTS):
+            and dst_ports <= SYN_FLOOD_MAX_PORTS and tcp_syn >= PER_DST_MIN * dst_ips):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood_slow", attack="syn_flood", score=0.9,
                        summary=f"{mac}가 5초 동안 SYN {tcp_syn}개 "
