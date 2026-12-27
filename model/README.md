@@ -98,7 +98,7 @@ mapfile -t EXTRA < model/extra_normal_w15.txt
 python3 model/tune.py --runs-dir data/w13_runs --evasive-train --features ctx --extra-normal "${EXTRA[@]}" \
     --tag w15_ctx --out model/thresholds_w15.json                  # results/w15_ctx.md
 python3 model/tune.py --runs-dir data/w13_runs --features ctx --extra-normal "${EXTRA[@]}" \
-    --tag w15_ctx_unseen                                           # 회피 공격 안 배움, results/w15_ctx_unseen.md
+    --tag w15_ctx_unseen --out model/thresholds_w15_unseen.json    # 회피 공격 안 배움, results/w15_ctx_unseen.md (부록 R)
 ```
 
 `results/w15_ctx*.md`의 '규칙' 줄은 `data/w13_runs`에 저장된 12월 초 규칙 경보다. 위 표의 '현재 규칙'은 같은 특징에

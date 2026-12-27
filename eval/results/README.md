@@ -20,6 +20,7 @@
 | O | [w15/scale_20261227.md](w15/scale_20261227.md) | 규모 확장: 스위치 10대, 호스트 47대 |
 | P | [w15/real_traffic_20261227.md](w15/real_traffic_20261227.md) | 실제 사용자 트래픽 재생 (공개 캡처 CTU-Normal) |
 | Q | [w15/fp_evasion_20261227.md](w15/fp_evasion_20261227.md) | 실제 트래픽 오탐 줄이기, 새 캡처 4개 검증, 확장 특징 AI, 학습하지 않은 회피 공격 실시간 재시험 ([리허설 표](w15/rehearsals/rehearsal-20261227-fpfix.md)) |
+| R | [w15/http_sustain_20261228.md](w15/http_sustain_20261228.md) | HTTP 플러드는 계속될 때만, 처음 받은 캡처 3개, 학습하지 않은 회피 공격을 지금 캡처로 다시 재기 ([리허설 표](w15/rehearsals/rehearsal-20261228-http.md)) |
 
 부록 F는 [`docs/final_results.md`](../../docs/final_results.md), K~M은 [`model/results/`](../../model/results)에 있습니다.
 
