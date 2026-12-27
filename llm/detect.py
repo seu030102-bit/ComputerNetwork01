@@ -19,7 +19,7 @@ from llm.guard import check, parse_decision
 from rules.detect import (
     ARP_UNSOLICITED_MIN, DHCP_STARVE_CHADDRS, DHCP_STARVE_DISCOVER,
     MAC_FLOOD_NEW_MACS, PER_DST_MIN, PORT_SCAN_DST_PORTS, PORT_SCAN_MIN_SYN,
-    SYN_FLOOD_MAX_PORTS, SYN_FLOOD_TCP_SYN, Deduper, _host_alert, _seg_alert,
+    SYN_FLOOD_MAX_PORTS, SYN_FLOOD_TCP_SYN, Deduper, SlowRuleState, _host_alert, _seg_alert,
     half_open_syn, unsolicited_foreign,
 )
 
@@ -245,6 +245,7 @@ class LlmDetector:
         self.client = client if client is not None else make_client()
         self.fallback = fallback
         self.dedup = Deduper()
+        self.slow_state = SlowRuleState()   # HTTP 플러드는 계속될 때만 (규칙과 같게)
         self.llm_dedup = Deduper()       # 규칙 대체 경보와 따로 센다
         self.legit_dhcp = {h.mac.lower() for h in by_role("dhcp_server")}
         self.last_query: dict[tuple, float] = {}
@@ -254,7 +255,8 @@ class LlmDetector:
 
     def _rule_alert(self, feat: dict) -> dict | None:
         if feat.get("type") == "feat_host":
-            return _host_alert(feat, self.legit_dhcp, self.dedup, legit_dns=_dns_servers())
+            return _host_alert(feat, self.legit_dhcp, self.dedup, self.slow_state,
+                               legit_dns=_dns_servers())
         if feat.get("type") == "feat_seg":
             return _seg_alert(feat, self.dedup)
         return None

@@ -256,6 +256,53 @@ class TestWebRules(unittest.TestCase):
         self.assertEqual(self.web(host(win=5, http_req=20, tcp_syn=20, dst_ports=1)), "http_flood")
 
 
+class TestSustainedHttpFlood(unittest.TestCase):
+    """HTTP 플러드는 기준을 넘은 창이 이어질 때만 (부록 R). 상태(SlowRuleState)를 넘기는 실시간·오프라인 경로."""
+
+    def run_windows(self, recs):
+        d, s = detect.Deduper(), detect.SlowRuleState()
+        return [(a := detect._host_alert(r, LEGIT, d, s, legit_dns=set())) and a["attack"] for r in recs]
+
+    def test_page_load_burst_is_not_a_flood(self):
+        # 브라우저가 3초 동안 몰아 보낸 뒤 멈춤: 실제 캡처에서 가장 길었던 경우
+        got = self.run_windows([host(ts=T + i, http_req=31, tcp_syn=11, dst_ips=3, dst_ports=3)
+                                for i in range(3)])
+        self.assertEqual(got, [None, None, None])
+
+    def test_sustained_flood_alerts_on_fifth_window_without_syn_alert_first(self):
+        got = self.run_windows([host(ts=T + i, http_req=50, tcp_syn=50, dst_ports=1) for i in range(6)])
+        self.assertEqual(got, [None, None, None, None, "http_flood", None])
+
+    def test_bursts_far_apart_do_not_add_up(self):
+        ts = [0, 1, 2, 20, 21, 22, 40, 41]
+        got = self.run_windows([host(ts=T + t, http_req=30, tcp_syn=30, dst_ports=1) for t in ts])
+        self.assertEqual([g for g in got if g], [])
+
+    def test_one_missing_second_still_counts(self):
+        ts = [0, 1, 3, 4, 5]
+        got = self.run_windows([host(ts=T + t, http_req=50, tcp_syn=50, dst_ports=1) for t in ts])
+        self.assertEqual(got[-1], "http_flood")
+
+    def test_slow_flood_needs_four_5s_windows(self):
+        got = self.run_windows([host(ts=T + 5 * i, win=5, http_req=20, tcp_syn=20, dst_ports=1)
+                                for i in range(4)])
+        self.assertEqual(got, [None, None, None, "http_flood"])
+
+    def test_two_slow_windows_like_real_browser_are_quiet(self):
+        got = self.run_windows([host(ts=T + 5 * i, win=5, http_req=19, tcp_syn=28, dst_ports=1)
+                                for i in range(2)])
+        self.assertEqual(got, [None, None])
+
+    def test_alert_says_how_long_it_lasted(self):
+        d, s = detect.Deduper(), detect.SlowRuleState()
+        a = None
+        for i in range(5):
+            a = detect._host_alert(host(ts=T + i, http_req=50, tcp_syn=50, dst_ports=1), LEGIT, d, s,
+                                   legit_dns=set())
+        self.assertEqual(a["evidence"]["sustained_windows"], 5)
+        self.assertEqual(a["evidence"]["sustain_span_s"], 10.0)
+
+
 class TestWebParsing(unittest.TestCase):
     @staticmethod
     def tcp(payload: bytes) -> bytes:
