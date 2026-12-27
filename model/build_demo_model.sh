@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 데모용 최종 AI 모델 만들기 (14주차 최종 기준과 같은 모델·임계치)
+# 데모용 AI 모델 만들기: 14주차 rf_w14_seen과 15주차 배포 모델 rf_w15_ctx (저장소 임계치와 같은지 확인)
 #
 #   PYTHON=.venv-model/bin/python bash model/build_demo_model.sh
 #
@@ -26,27 +26,21 @@ fi
 
 [ -d data/w13_runs ] || tar xzf datasets/w13_lab.tar.gz
 CHECK="$(mktemp)"
-RESULTS="model/results/w14_seen.md"
-RESULTS_BACKUP=""
-RESULTS_EXISTED=0
-if [[ -f "$RESULTS" ]]; then
-    RESULTS_BACKUP="$(mktemp)"
-    cp "$RESULTS" "$RESULTS_BACKUP"
-    RESULTS_EXISTED=1
-fi
+CHECK15="$(mktemp)"
+# tune.py가 다시 쓰는 평가표는 저장소 것으로 되돌린다
+SAVED="$(mktemp -d)"
+for f in model/results/w14_seen.md model/results/w15_ctx.md; do
+    if [[ -f "$f" ]]; then cp "$f" "$SAVED/$(basename "$f")"; fi
+done
 cleanup() {
-    if [[ "$RESULTS_EXISTED" == "1" ]]; then
-        cp "$RESULTS_BACKUP" "$RESULTS"
-    else
-        rm -f "$RESULTS"
-    fi
-    rm -f "$CHECK"
-    if [[ -n "$RESULTS_BACKUP" ]]; then rm -f "$RESULTS_BACKUP"; fi
+    for f in model/results/w14_seen.md model/results/w15_ctx.md; do
+        if [[ -f "$SAVED/$(basename "$f")" ]]; then cp "$SAVED/$(basename "$f")" "$f"; else rm -f "$f"; fi
+    done
+    rm -rf "$SAVED" "$CHECK" "$CHECK15"
 }
 trap cleanup EXIT
 
 "$PYTHON" model/tune.py --runs-dir data/w13_runs --evasive-train --tag w14_seen --out "$CHECK" >/dev/null
-CHECK15="$(mktemp)"
 # 15주차 배포 모델: 실패한 SYN·최근 60초 합·등록 DHCP 서버 여부(--features ctx)를 더하고,
 # 정상 기기의 DHCP 접속과 정상 10분 실험의 앞쪽 절반(model/extra_normal_w15.txt)을 정상으로 더 배운다
 mapfile -t EXTRA < model/extra_normal_w15.txt
@@ -69,5 +63,4 @@ if new != ref:
     sys.exit(f"w15 임계치가 저장소 값과 다릅니다 (환경 차이 가능): {new} != {ref}")
 print("w15 임계치 일치:", ref)
 PY
-rm -f "$CHECK15"
 echo "완료: model/rf_w14_seen.joblib, model/rf_w15_ctx.joblib (배포: w15)"
