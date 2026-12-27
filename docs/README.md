@@ -7,7 +7,7 @@
 
 | 문서 | 내용 |
 |---|---|
-| [final_report_ko.md](final_report_ko.md) | **최종 보고서** (2026-12-27). 1절 요약과 1차 대비 개선, 4절 실험 결과, 7절 한계, 8절 재현 방법, 부록 A~N |
+| [final_report_ko.md](final_report_ko.md) | **최종 보고서** (2026-12-28). 1절 요약과 1차 대비 개선, 4절 실험 결과, 7절 한계, 8절 재현 방법, 부록 A~R |
 | [data-format.md](data-format.md) | 모듈끼리 주고받는 기록 형식 (특징, 라벨, 경보, 차단 기록). `common/records.py`가 이 형식을 검사함 |
 | [llm-format.md](llm-format.md) | LLM 분석가의 입력과 출력 형식 |
 | [demo.md](demo.md) | 시연 장면 목록과 영상 촬영 대본 |
