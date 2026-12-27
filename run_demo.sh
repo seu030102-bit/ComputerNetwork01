@@ -45,8 +45,8 @@ AI=0
 LLM=0
 CLIP=0
 ANOMALY=0
-AI_MODEL="${AI_MODEL:-model/rf_w14_seen.joblib}"
-AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds.json}"
+AI_MODEL="${AI_MODEL:-model/rf_w15_ctx.joblib}"      # 15주차 확장 모델 (이전: rf_w14_seen)
+AI_THRESHOLDS="${AI_THRESHOLDS:-model/thresholds_w15.json}"
 if [ -x ".venv-model/bin/python" ]; then
   DEFAULT_AI_PYTHON=".venv-model/bin/python"
 else

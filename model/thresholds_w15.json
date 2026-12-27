@@ -1,0 +1,35 @@
+{
+  "default": 0.5,
+  "per_attack": {
+    "arp_spoof": 0.95,
+    "dhcp_rogue": 0.95,
+    "dhcp_starve": 0.95,
+    "mac_flood": 0.95,
+    "port_scan": 0.95,
+    "syn_flood": 0.95
+  },
+  "how": "검증 실험(시나리오별 앞 5회 다음 2회)에서 탐지를 줄이지 않는 값 중 틀린 경보 최소, 같으면 높은 값",
+  "model": "rf_w15_ctx.joblib",
+  "evasive_train": true,
+  "features": "ctx",
+  "extra_normal": [
+    "20261226-215919-dhcp_join_3",
+    "20261226-220018-dhcp_join_6",
+    "20261226-220119-dhcp_join_10",
+    "20261226-220219-dhcp_join_3",
+    "20261226-220317-dhcp_join_6",
+    "20261226-220416-dhcp_join_10",
+    "20261226-220517-dhcp_join_3",
+    "20261226-220616-dhcp_join_6",
+    "20261226-220715-dhcp_join_10",
+    "20261227-003347-dhcp_join_6",
+    "20261227-004407-dhcp_join_6",
+    "20261227-040848-normal_10min",
+    "20261227-041901-normal_10min",
+    "20261227-042918-normal_10min"
+  ],
+  "runs_dir": "w13_runs",
+  "sklearn": "1.7.2",
+  "val_runs": 30,
+  "test_runs": 45
+}

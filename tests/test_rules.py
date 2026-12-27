@@ -70,6 +70,28 @@ class TestHostRules(unittest.TestCase):
         self.assertEqual(host_attack(host(win=5, dst_ips=1, dst_ports=1, tcp_syn=18, http_req=18)), "http_flood")
         self.assertEqual(host_attack(host(dst_ips=1, dst_ports=303, tcp_syn=303)), "port_scan")
 
+    def test_completed_connections_are_not_syn_flood(self):
+        # 실제 브라우저(부록 P): 한 서버에 5초 동안 SYN 22개, 대부분 연결이 맺어짐
+        self.assertIsNone(host_attack(host(win=5, dst_ips=3, dst_ports=1, tcp_syn=22, tcp_handshakes=20)))
+        self.assertEqual(host_attack(host(win=5, dst_ips=3, dst_ports=1, tcp_syn=22, tcp_handshakes=0)),
+                         "syn_flood")
+        # 옛 기록(tcp_handshakes 없음)은 예전처럼 SYN 전부를 센다
+        self.assertEqual(host_attack(host(dst_ips=1, dst_ports=1, tcp_syn=25)), "syn_flood")
+
+    def test_keepalive_requests_are_not_slow_http_flood(self):
+        # 연결 하나로 5초에 요청 30개(브라우저) → 아님. 요청마다 새 연결(저속 플러드) → 경보
+        self.assertIsNone(host_attack(host(win=5, dst_ips=4, dst_ports=2, tcp_syn=1, http_req=30)))
+        self.assertEqual(host_attack(host(win=5, dst_ips=1, dst_ports=1, tcp_syn=20, http_req=20)),
+                         "http_flood")
+        # 1초 기준은 연결과 무관
+        self.assertEqual(host_attack(host(win=1, dst_ips=1, dst_ports=1, tcp_syn=1, http_req=25)),
+                         "http_flood")
+
+    def test_own_address_announcements_are_not_arp_spoof(self):
+        self.assertIsNone(host_attack(host(win=5, arp_rep=12, arp_rep_unsolicited=9,
+                                           arp_rep_unsolicited_own=9)))
+        self.assertEqual(host_attack(host(win=5, arp_rep=9, arp_rep_unsolicited=9)), "arp_spoof")
+
     def test_port_scan(self):
         self.assertEqual(host_attack(host(dst_ports=1000, tcp_syn=2000)), "port_scan")
 

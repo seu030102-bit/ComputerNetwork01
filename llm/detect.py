@@ -20,6 +20,7 @@ from rules.detect import (
     ARP_UNSOLICITED_MIN, DHCP_STARVE_CHADDRS, DHCP_STARVE_DISCOVER,
     MAC_FLOOD_NEW_MACS, PER_DST_MIN, PORT_SCAN_DST_PORTS, PORT_SCAN_MIN_SYN,
     SYN_FLOOD_MAX_PORTS, SYN_FLOOD_TCP_SYN, Deduper, _host_alert, _seg_alert,
+    half_open_syn, unsolicited_foreign,
 )
 
 SYSTEM = (
@@ -113,10 +114,11 @@ def suspicion_score(feat: dict) -> int:
     if feat.get("type") == "feat_host":
         if _n(feat, "arp_ip_conflicts") > 0:
             score += 100 + _n(feat, "arp_ip_conflicts")
-        if _n(feat, "arp_rep_unsolicited") >= ARP_UNSOLICITED_MIN:
-            score += 80 + _n(feat, "arp_rep_unsolicited")
-        elif feat.get("win") == 5 and _n(feat, "arp_rep_unsolicited") > 0:
-            score += 40 + _n(feat, "arp_rep_unsolicited")
+        unsol = unsolicited_foreign(feat)      # 자기 주소를 알린 응답은 뺌 (규칙과 같음)
+        if unsol >= ARP_UNSOLICITED_MIN:
+            score += 80 + unsol
+        elif feat.get("win") == 5 and unsol > 0:
+            score += 40 + unsol
         if ((_n(feat, "dhcp_offer") or _n(feat, "dhcp_ack"))
                 and mac not in {h.mac.lower() for h in by_role("dhcp_server")}):
             score += 70
@@ -124,8 +126,9 @@ def suspicion_score(feat: dict) -> int:
         if (_n(feat, "dst_ports") >= PORT_SCAN_DST_PORTS
                 and _n(feat, "tcp_syn") >= PORT_SCAN_MIN_SYN and _n(feat, "dst_ports") >= per_dst):
             score += 60
-        if (_n(feat, "tcp_syn") >= SYN_FLOOD_TCP_SYN
-                and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS and _n(feat, "tcp_syn") >= per_dst):
+        half_open = half_open_syn(feat)
+        if (half_open >= SYN_FLOOD_TCP_SYN
+                and _n(feat, "dst_ports") <= SYN_FLOOD_MAX_PORTS and half_open >= per_dst):
             score += 60
         if _n(feat, "dns_resp") > 0:
             # 게이트웨이의 응답은 정상이라 묻지 않는다(호출 한도 절약). 다른 호스트의 응답은 먼저 본다

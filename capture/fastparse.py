@@ -35,7 +35,7 @@ class Pkt:
     """특징 계산에 쓰는 필드. 해당 계층이 없으면 None."""
     __slots__ = ("ts", "size", "smac", "dmac", "etype",
                  "arp_op", "arp_psrc", "arp_pdst", "arp_hwsrc",
-                 "ip_src", "ip_dst", "tcp_dport", "tcp_flags", "udp_dport",
+                 "ip_src", "ip_dst", "tcp_sport", "tcp_dport", "tcp_flags", "udp_dport",
                  "dns_qr", "http_req", "icmp_type", "dhcp_kind", "bootp", "yiaddr", "chaddr")
 
     def __init__(self):
@@ -87,6 +87,7 @@ def parse(ts: float, data: bytes) -> Pkt | None:
 
     if proto == 6:
         if end >= l4 + 14:
+            p.tcp_sport = (data[l4] << 8) | data[l4 + 1]
             p.tcp_dport = (data[l4 + 2] << 8) | data[l4 + 3]
             p.tcp_flags = data[l4 + 13]
             pl = l4 + (data[l4 + 12] >> 4) * 4

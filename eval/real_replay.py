@@ -120,6 +120,7 @@ def _endpoints(pcap: Path, host_ip: bytes, gw_ip: bytes) -> tuple[bytes, bytes, 
     """IP 주소로 사용자 PC와 공유기의 MAC을 찾는다. 그 밖의 LAN MAC도 센다."""
     seen: dict[bytes, Counter] = {host_ip: Counter(), gw_ip: Counter()}
     macs: Counter = Counter()
+    via: Counter = Counter()        # 다른 망(인터넷)의 IP에서 이 PC로 온 패킷을 전달한 MAC = 공유기
     for _ts, d in read_pcap(pcap):
         if len(d) < 34:
             continue
@@ -127,6 +128,8 @@ def _endpoints(pcap: Path, host_ip: bytes, gw_ip: bytes) -> tuple[bytes, bytes, 
         etype = d[12:14]
         if etype == b"\x08\x00":
             sip = d[26:30]
+            if d[30:34] == host_ip and sip[:3] != host_ip[:3]:
+                via[d[6:12]] += 1
         elif etype == b"\x08\x06":
             sip = d[28:32]
         else:
@@ -138,7 +141,10 @@ def _endpoints(pcap: Path, host_ip: bytes, gw_ip: bytes) -> tuple[bytes, bytes, 
     host_mac = seen[host_ip].most_common(1)[0][0]
     if seen[gw_ip]:
         return host_mac, seen[gw_ip].most_common(1)[0][0], macs
-    # 공유기가 자기 IP로 보낸 패킷이 없으면(ARP를 빼고 공개한 캡처 등) 사용자 PC 다음으로 많이 보낸 MAC
+    # 공유기가 자기 IP로 보낸 패킷이 없으면(ARP를 빼고 공개한 캡처 등) 인터넷에서 온 패킷을 전달한 MAC.
+    # 그것도 없으면 사용자 PC 다음으로 많이 보낸 MAC
+    if via:
+        return host_mac, via.most_common(1)[0][0], macs
     rest = [(c, m) for m, c in macs.items() if m != host_mac and not m[0] & 1]
     if not rest:
         sys.exit("공유기 MAC을 찾지 못했습니다")
@@ -153,13 +159,19 @@ def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str, start:
     rw = Rewriter({host_mac: mac_b(lab.mac), gw_mac: mac_b(gw.mac)},
                   {ip_b(host_ip): ip_b(lab.ip), ip_b(gw_ip): ip_b(gw.ip)},
                   gw_mac, mac_b(dh.mac), ip_b(dh.ip))
+    from capture.fastparse import parse
     n, first, last = 0, None, None
     shift = None
+    lan_dns: dict[str, int] = {}
     with open(out, "wb") as fh:
         write_header(fh)
         for ts, d in read_pcap(src):
             if shift is None:
                 shift = (start - ts) if start is not None else 0.0
+            p = parse(ts, d)
+            # 공유기가 아닌 LAN 기기가 이 PC에 DNS 응답을 보냈으면 그 망의 DNS 서버다 (운영자가 등록할 대상)
+            if p is not None and p.dns_qr == 1 and p.ip_dst == host_ip and d[6:12] != gw_mac:
+                lan_dns[p.smac] = lan_dns.get(p.smac, 0) + 1
             ts += shift
             write_packet(fh, ts, rw.rewrite(d))
             n += 1
@@ -167,7 +179,8 @@ def prepare(src: Path, out: Path, host_ip: str, gw_ip: str, as_host: str, start:
             last = ts
     others = {m.hex(":"): c for m, c in macs.items() if m not in (host_mac, gw_mac) and not m[0] & 1}
     return {"packets": n, "seconds": round((last or 0) - (first or 0), 1), "host_mac": host_mac.hex(":"),
-            "gw_mac": gw_mac.hex(":"), "as": as_host, "other_lan_macs": others, "counts": dict(rw.count)}
+            "gw_mac": gw_mac.hex(":"), "as": as_host, "other_lan_macs": others, "counts": dict(rw.count),
+            "lan_dns_macs": lan_dns}
 
 
 def merge(out: Path, srcs: list[Path], start: float | None = None) -> int:
@@ -220,7 +233,7 @@ def send(pcap: Path, iface: str, seconds: float, skip: float = 0.0) -> int:
 
 
 def offline(pcap: Path, name: str, runs_dir: Path, ai_python: str, model: str, thresholds: str,
-            note: str = "") -> dict:
+            note: str = "", dns_servers: list[str] | None = None) -> dict:
     """주소를 바꾼 pcap을 실험 폴더로 만들고, 실험 때와 같은 특징 추출·규칙·AI·이상 알림·SDN 기록을 돌린다."""
     import json
     import os
@@ -245,6 +258,9 @@ def offline(pcap: Path, name: str, runs_dir: Path, ai_python: str, model: str, t
                       for h in HOSTS],
             "dhcp_servers": [h.mac for h in HOSTS if h.role == "dhcp_server"],
             "notes": f"attack=normal, real_replay={note or pcap.name}"}
+    if dns_servers:
+        # 캡처한 망에서 게이트웨이 말고도 DNS에 답하는 기기(prepare의 lan_dns_macs). 운영자가 등록하는 설정
+        meta["dns_servers"] = [m.lower() for m in dns_servers]
     (run / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     steps = [[sys.executable, "capture/extract.py", str(run)],
@@ -352,8 +368,10 @@ def main() -> None:
     s.add_argument("--note", default="")
     s.add_argument("--runs-dir", type=Path, default=ROOT / "data" / "runs")
     s.add_argument("--ai-python", default=str(ROOT / ".venv-model" / "bin" / "python"))
-    s.add_argument("--model", default="model/rf_w14_seen.joblib")
-    s.add_argument("--thresholds", default="model/thresholds.json")
+    s.add_argument("--model", default="model/rf_w15_ctx.joblib")
+    s.add_argument("--thresholds", default="model/thresholds_w15.json")
+    s.add_argument("--dns-server", action="append", default=[],
+                   help="게이트웨이 말고 정상 DNS 서버로 등록할 MAC (prepare의 lan_dns_macs)")
     s = sub.add_parser("relearn")
     s.add_argument("--base", type=Path, default=ROOT / "model" / "normal_range.json")
     s.add_argument("--learn", type=Path, nargs="+", required=True)
@@ -364,7 +382,8 @@ def main() -> None:
     a = p.parse_args()
     if a.cmd == "offline":
         import json
-        print(json.dumps(offline(a.pcap, a.name, a.runs_dir, a.ai_python, a.model, a.thresholds, a.note),
+        print(json.dumps(offline(a.pcap, a.name, a.runs_dir, a.ai_python, a.model, a.thresholds, a.note,
+                                 a.dns_server),
                          ensure_ascii=False))
         return
     if a.cmd == "relearn":

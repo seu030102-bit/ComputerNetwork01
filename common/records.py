@@ -52,7 +52,8 @@ _COUNTS_SEG = [
     "pkts", "bytes", "src_macs", "new_src_macs", "dhcp_discover",
     "dhcp_chaddrs", "dhcp_offer", "dhcp_servers", "arp_rep", "tcp_syn",
 ]
-OPTIONAL_FIELDS = {("feat_host", "dst_port_values"), ("feat_host", "http_req")}  # added after earlier run records
+OPTIONAL_FIELDS = {("feat_host", "dst_port_values"), ("feat_host", "http_req"),  # added after earlier run records
+                   ("feat_host", "tcp_handshakes"), ("feat_host", "arp_rep_unsolicited_own")}  # 15주차 (부록 P)
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "label": {
@@ -62,7 +63,7 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "feat_host": {
         "win": int, "host": _ENDPOINT, "top_dst_share": NUM, "extra": dict,
-        "dst_port_values": list, "http_req": int,
+        "dst_port_values": list, "http_req": int, "tcp_handshakes": int, "arp_rep_unsolicited_own": int,
         **{k: int for k in _COUNTS_HOST},
     },
     "feat_seg": {
@@ -107,6 +108,8 @@ def make(rtype: str, ts: float | None = None, **fields: Any) -> dict:
             fields.setdefault("top_dst_share", 0.0)
             fields.setdefault("dst_port_values", [])
             fields.setdefault("http_req", 0)
+            fields.setdefault("tcp_handshakes", 0)
+            fields.setdefault("arp_rep_unsolicited_own", 0)
     rec = {"v": VERSION, "type": rtype, "ts": now() if ts is None else ts, **fields}
     errors = validate(rec)
     if errors:

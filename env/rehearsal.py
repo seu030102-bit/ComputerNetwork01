@@ -95,6 +95,11 @@ SETS: dict[str, list[tuple[str, str, str]]] = {
         ("port_scan_slow", "block", "저속 포트 스캔의 누적 탐지와 차단"),
         ("syn_flood_slow", "block", "저속 SYN flood의 5초 창 탐지와 차단"),
     ],
+    "mixed": [
+        ("mixed_attack", "block", "정상 웹 접속 사이에 섞은 저속 포트 스캔 (AI가 배우지 않은 회피)"),
+        ("mixed_syn_flood", "block", "정상 트래픽에 섞은 SYN flood"),
+        ("mixed_arp_spoof", "block", "정상 트래픽에 섞은 ARP 스푸핑"),
+    ],
     "all": [
         ("arp_spoof", "block", "ARP 스푸핑"),
         ("mac_flood", "block", "MAC 플러딩 (포트 차단)"),

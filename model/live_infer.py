@@ -77,6 +77,19 @@ def known_hosts(run_dir: Path) -> set[str] | None:
         return None
 
 
+def legit_dhcp_hosts(run_dir: Path) -> set[str]:
+    """정상 DHCP 서버 MAC (15주차 확장 특징 legit_dhcp). meta.json이 없으면 env/hosts.py."""
+    from model.dataset import legit_dhcp_of
+    found = legit_dhcp_of(run_dir)
+    if found:
+        return found
+    try:
+        from env.hosts import by_role
+        return {h.mac for h in by_role("dhcp_server")}
+    except Exception:
+        return set()
+
+
 def wait_run_dir(runs_dir: Path, since: float, stop) -> Path | None:
     """since 이후에 생긴 가장 새 실험 폴더 (live.py --auto 와 같은 기준)."""
     shown = False
@@ -255,6 +268,7 @@ def main() -> int:
     a.threshold = a.threshold if a.threshold is not None else (default if default is not None else 0.5)
     det = AiDetector(Path(a.model), a.threshold, known_hosts(run_dir), single_thread=True,
                      thresholds=per)
+    det.reset(det.known, legit_dhcp_hosts(run_dir))
     det.warm_up()    # 모델·SHAP 계산기 미리 준비 (첫 판정·첫 경보가 튀지 않게)
     live = LiveAi(run_dir, det, Path(a.inbox) if a.inbox else None,
                   Path(actions) if actions else None, since=started, replay=a.replay)

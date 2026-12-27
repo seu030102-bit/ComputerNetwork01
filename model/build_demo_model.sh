@@ -46,6 +46,12 @@ cleanup() {
 trap cleanup EXIT
 
 "$PYTHON" model/tune.py --runs-dir data/w13_runs --evasive-train --tag w14_seen --out "$CHECK" >/dev/null
+CHECK15="$(mktemp)"
+# 15주차 배포 모델: 실패한 SYN·최근 60초 합·등록 DHCP 서버 여부(--features ctx)를 더하고,
+# 정상 기기의 DHCP 접속과 정상 10분 실험의 앞쪽 절반(model/extra_normal_w15.txt)을 정상으로 더 배운다
+mapfile -t EXTRA < model/extra_normal_w15.txt
+"$PYTHON" model/tune.py --runs-dir data/w13_runs --evasive-train --features ctx --extra-normal "${EXTRA[@]}" \
+    --tag w15_ctx --out "$CHECK15" >/dev/null
 
 "$PYTHON" - "$CHECK" <<'PY'
 import json, sys
@@ -55,4 +61,13 @@ if new != ref:
     sys.exit(f"임계치가 저장소 값과 다릅니다 (환경 차이 가능): {new} != {ref}")
 print("임계치 일치:", ref)
 PY
-echo "완료: model/rf_w14_seen.joblib"
+"$PYTHON" - "$CHECK15" <<'PY'
+import json, sys
+new = json.load(open(sys.argv[1], encoding="utf-8"))["per_attack"]
+ref = json.load(open("model/thresholds_w15.json", encoding="utf-8"))["per_attack"]
+if new != ref:
+    sys.exit(f"w15 임계치가 저장소 값과 다릅니다 (환경 차이 가능): {new} != {ref}")
+print("w15 임계치 일치:", ref)
+PY
+rm -f "$CHECK15"
+echo "완료: model/rf_w14_seen.joblib, model/rf_w15_ctx.joblib (배포: w15)"

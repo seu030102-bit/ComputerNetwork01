@@ -57,6 +57,17 @@ DEDUP_SEC = 10.0
 HTTP_RETRY_SEC = 60.0
 
 
+def unsolicited_foreign(r: dict) -> int:
+    """요청 없는 ARP 응답 중 자기(등록된) 주소가 아닌 것을 알린 수. 옛 기록에는 _own이 없어 전부 센다."""
+    return max(0, int(r.get("arp_rep_unsolicited") or 0) - int(r.get("arp_rep_unsolicited_own") or 0))
+
+
+def half_open_syn(r: dict) -> int:
+    """연결을 맺지 못한 SYN 수 = SYN − 맺어진 연결. 정상 브라우저는 맺고, SYN 플러드는 맺지 않는다
+    (RFC 4987). 옛 기록에는 tcp_handshakes가 없어 SYN 전부를 센다."""
+    return max(0, int(r.get("tcp_syn") or 0) - int(r.get("tcp_handshakes") or 0))
+
+
 class Deduper:
     def __init__(self, window: float = DEDUP_SEC):
         self.window = window
@@ -94,7 +105,7 @@ class SlowRuleState:
         if r.get("win") != 5:
             return None
         key = self._host_key(r)
-        count = int(r.get("arp_rep_unsolicited") or 0)
+        count = unsolicited_foreign(r)
         if not key or count <= 0:
             return None
         ts = float(r["ts"])
@@ -190,14 +201,14 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
                        evidence={"arp_ip_conflicts": r["arp_ip_conflicts"],
                                  "arp_rep_unsolicited": r.get("arp_rep_unsolicited", 0)})
 
-    # R2: 미요청 ARP 응답 다발 (5초 창)
-    if (r.get("win") == 5
-            and r.get("arp_rep_unsolicited", 0) >= ARP_UNSOLICITED_MIN):
+    # R2: 미요청 ARP 응답 다발 (5초 창). 등록된 자기 주소를 알린 응답은 빼고 센다
+    unsol = unsolicited_foreign(r)
+    if r.get("win") == 5 and unsol >= ARP_UNSOLICITED_MIN:
         if dedup.allow(("arp_spoof", mac), r["ts"]):
             return _mk(r, host, "arp_unsolicited", attack="arp_spoof", score=0.8,
-                       summary=f"{mac}가 요청 없는 ARP 응답을 "
-                               f"{r['arp_rep_unsolicited']}회 전송",
-                       evidence={"arp_rep_unsolicited": r["arp_rep_unsolicited"]})
+                       summary=f"{mac}가 요청 없는 ARP 응답을 {unsol}회 전송",
+                       evidence={"arp_rep_unsolicited": r.get("arp_rep_unsolicited", 0),
+                                 "arp_rep_unsolicited_own": r.get("arp_rep_unsolicited_own", 0)})
 
     # R2b: 저속 ARP 응답 (5초 특징 창을 30초 동안 누적)
     if slow_state is not None:
@@ -234,8 +245,11 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     # R9: HTTP 플러드. 요청마다 연결을 새로 맺어 SYN도 많으므로 R7보다 먼저 본다.
     http_req = int(r.get("http_req") or 0)
     dst_ips = max(1, int(r.get("dst_ips") or 0))
+    # 5초 창(저속)은 요청마다 새 연결을 맺는 경우만 본다. 연결 하나로 요청을 이어 보내는 브라우저
+    # (keep-alive)는 5초에 수십 개도 보낸다(부록 P). 빠른 플러드는 1초 기준이 연결과 무관하게 잡는다
+    slow_ok = r.get("win") == 1 or min(http_req, tcp_syn) >= HTTP_FLOOD_5S_REQ
     if (http_req >= (HTTP_FLOOD_REQ if r.get("win") == 1 else HTTP_FLOOD_5S_REQ)
-            and http_req >= PER_DST_MIN * dst_ips):
+            and http_req >= PER_DST_MIN * dst_ips and slow_ok):
         if dedup.allow(("http_flood", mac), r["ts"]):
             return _mk(r, host, "http_flood", attack="http_flood", score=1.0,
                        summary=f"{mac}가 {r.get('win')}초 동안 HTTP 요청 {http_req}개 전송",
@@ -257,25 +271,27 @@ def _host_alert(r: dict, legit_dhcp: set[str], dedup: Deduper,
     # 차단된 HTTP 플러드는 요청이 끊기고 SYN 재시도만 미러에 남는다. 같은 공격을 syn_flood로 또 알리지 않는다.
     http_retry = r["ts"] - dedup.last.get(("http_flood", mac), float("-inf")) < HTTP_RETRY_SEC
 
-    # R7: SYN flood (SYN 많음 + 포트 소수 → 스캔과 구분)
-    if (not http_retry and tcp_syn >= SYN_FLOOD_TCP_SYN
-            and dst_ports <= SYN_FLOOD_MAX_PORTS and tcp_syn >= PER_DST_MIN * dst_ips):
+    # R7: SYN flood (맺지 못한 SYN 많음 + 포트 소수 → 스캔과 구분)
+    half_open = half_open_syn(r)
+    if (not http_retry and half_open >= SYN_FLOOD_TCP_SYN
+            and dst_ports <= SYN_FLOOD_MAX_PORTS and half_open >= PER_DST_MIN * dst_ips):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood", attack="syn_flood", score=1.0,
                        summary=f"{mac}가 SYN {tcp_syn}개 "
                                f"(포트 {dst_ports}개) 전송",
-                       evidence={"tcp_syn": tcp_syn, "dst_ports": dst_ports,
-                                 "dst_ips": r.get("dst_ips", 0)})
+                       evidence={"tcp_syn": tcp_syn, "tcp_handshakes": r.get("tcp_handshakes", 0),
+                                 "dst_ports": dst_ports, "dst_ips": r.get("dst_ips", 0)})
 
     # R7b: 저속 SYN flood. 5초 창에서 기존 단일창 기준(25)을 넘지 않는
     # 공격을 검증된 정상 대조와 분리한다. 큰 임계치는 기존 R7이 담당한다.
-    if (not http_retry and r.get("win") == 5 and tcp_syn >= SYN_FLOOD_SLOW_TCP_SYN
-            and dst_ports <= SYN_FLOOD_MAX_PORTS and tcp_syn >= PER_DST_MIN * dst_ips):
+    if (not http_retry and r.get("win") == 5 and half_open >= SYN_FLOOD_SLOW_TCP_SYN
+            and dst_ports <= SYN_FLOOD_MAX_PORTS and half_open >= PER_DST_MIN * dst_ips):
         if dedup.allow(("syn_flood", mac), r["ts"]):
             return _mk(r, host, "syn_flood_slow", attack="syn_flood", score=0.9,
                        summary=f"{mac}가 5초 동안 SYN {tcp_syn}개 "
                                f"(포트 {dst_ports}개) 전송",
                        evidence={"window_s": 5, "tcp_syn": tcp_syn,
+                                 "tcp_handshakes": r.get("tcp_handshakes", 0),
                                  "threshold_tcp_syn": SYN_FLOOD_SLOW_TCP_SYN,
                                  "dst_ports": dst_ports,
                                  "dst_ips": r.get("dst_ips", 0)})

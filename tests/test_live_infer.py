@@ -97,6 +97,18 @@ class TestLiveAi(unittest.TestCase):
         t = live.close()
         self.assertEqual(t["explain_ms"]["n"], 1)
 
+    def test_registered_host_is_not_dhcp_starve_or_mac_flood(self):
+        # 가짜 MAC을 만드는 공격(mac_flood·dhcp_starve)을 등록된 기기에 붙이지 않는다 (부록 P)
+        from model.infer import AiDetector
+        det = AiDetector(self.model, 0.5, {ATK["mac"], H1["mac"]})
+        det.explain = False
+        rec = feat(H1, T, pkts=1, bytes=60)
+        self.assertIsNone(det.decide(rec, [1.0 if c == "mac_flood" else 0.0 for c in det.classes],
+                                     det.vector(rec), alert_ts=T))
+        fake = feat(FAKE, T, pkts=1, bytes=60)
+        a = det.decide(fake, [1.0 if c == "mac_flood" else 0.0 for c in det.classes], det.vector(fake), alert_ts=T)
+        self.assertEqual(a["attack"], "mac_flood")
+
     def test_fake_mac_unattributed_and_dedup(self):
         live = self.live()
         a = live.feed(feat(FAKE, T + 1, pkts=1, bytes=60))

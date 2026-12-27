@@ -31,6 +31,14 @@ class Range(unittest.TestCase):
         self.assertEqual(d.over(host(T, tcp_syn=12)), [])                 # 8 × 1.5 까지는 정상
         self.assertEqual(d.over(host(T, tcp_syn=13))[0]["feature"], "tcp_syn")
 
+    def test_completed_connections_and_many_servers_are_not_anomalies(self):
+        # 실제 브라우저(부록 P·Q): 1초에 SYN 30개를 서버 20곳에 보내지만 모두 연결이 맺어진다
+        d = notifier().det
+        self.assertEqual(d.over(host(T, tcp_syn=30, tcp_synack_in=30, tcp_handshakes=30, dst_ips=20)), [])
+        self.assertEqual(d.over(host(T, tcp_syn=30, tcp_handshakes=0))[0]["feature"], "tcp_syn")
+        # 게이트웨이가 자기 주소를 알리는 ARP 응답도 이상이 아니다
+        self.assertEqual(d.over(host(T, arp_rep_unsolicited=3, arp_rep_unsolicited_own=3)), [])
+
     def test_unlearned_window_is_not_an_anomaly(self):
         self.assertEqual(notifier().det.over({**host(T, tcp_syn=99), "win": 5}), [])
 

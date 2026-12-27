@@ -19,8 +19,8 @@ for i in rp0 rp1; do sysctl -qw "net.ipv6.conf.$i.disable_ipv6=1"; ip link set "
 START=$(date +%s.%N)
 python3 capture/live.py --run-dir "$RUN" --iface rp1 --rules > "$RUN.live.log" 2>&1 &
 LIVE=$!
-"$AI_PYTHON" model/live_infer.py --run-dir "$RUN" --model model/rf_w14_seen.joblib \
-  --thresholds model/thresholds.json --iface rp1 > "$RUN.ai.log" 2>&1 &
+"$AI_PYTHON" model/live_infer.py --run-dir "$RUN" --model model/rf_w15_ctx.joblib \
+  --thresholds model/thresholds_w15.json --iface rp1 > "$RUN.ai.log" 2>&1 &
 AI=$!
 python3 model/anomaly.py live --run-dir "$RUN" --iface rp1 > "$RUN.anomaly.log" 2>&1 &
 AN=$!
