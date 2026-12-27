@@ -7,6 +7,8 @@ data-format.md: SDN 차단은 endpoint의 mac/ip/sw/port 네 값만 본다.
 
 from __future__ import annotations
 
+import re
+
 from common.records import endpoint, make, now
 
 # OpenFlow 우선순위: table-miss=0, L2 학습=1, 차단은 그보다 높음
@@ -26,10 +28,10 @@ def dpid_for(sw: str | None) -> int | None:
         return None
     if sw in SW_TO_DPID:
         return SW_TO_DPID[sw]
-    # "s1" / "1" / 숫자 문자열
-    if sw.isdigit():
-        return int(sw)
-    return None
+    # "s10" / "10": Mininet은 스위치 이름의 숫자를 datapath id로 쓴다.
+    # (예전에는 s1~s3만 알아서, 스위치가 4대 이상이면 s4부터 스위치 간 포트를 못 알아보고 정상 ARP를 버렸다)
+    m = re.fullmatch(r"s?(\d+)", sw)
+    return int(m[1]) if m else None
 
 
 def block_spec(alert: dict) -> dict | None:
