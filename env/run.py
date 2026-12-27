@@ -30,8 +30,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-if any(x.startswith("multi_") for x in sys.argv[1:]):     # hosts.py를 읽기 전에 정해야 함
-    os.environ.setdefault("LAB_TOPO", "multi")
+for _pre in ("multi", "large"):                            # hosts.py를 읽기 전에 정해야 함
+    if any(x.startswith(_pre + "_") for x in sys.argv[1:]):
+        os.environ.setdefault("LAB_TOPO", _pre)
 
 from common.records import make, write                      # noqa: E402
 from env.hosts import (HOSTS, SWITCH, SWITCHES, TOPO, by_name,  # noqa: E402
@@ -97,7 +98,7 @@ def _capture_steps() -> list[str]:
 def _clear_multi_capture() -> None:
     import subprocess
     cmds = [f"ovs-vsctl --if-exists del-br {MON_BRIDGE}"]
-    cmds += [f"ip link del mon-{sw}" for sw in ("s1", "s2", "s3")]
+    cmds += [f"ip link del mon-{sw}" for sw in sorted(set(SWITCHES) | {"s1", "s2", "s3"})]
     for c in cmds:
         subprocess.run(c, shell=True, capture_output=True)
 
@@ -111,6 +112,7 @@ def start_capture(net, pcap_path: Path):
     import subprocess
     log = pcap_path.with_suffix(".log")
     steps = _capture_steps()
+    keep_pcap = os.environ.get("LAB_NO_PCAP") != "1"
     with open(log, "w") as lf:
         for cmd in steps:
             r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
@@ -118,6 +120,10 @@ def start_capture(net, pcap_path: Path):
             if r.returncode != 0:
                 print(f"[캡처] 설정 실패, 캡처 건너뜀 (자세한 내용 {log.name})")
                 return None
+    if not keep_pcap:
+        # 실시간 분석(live.py)은 mon0을 직접 읽으므로 미러만 있으면 된다. 큰 망은 pcap이 수백 MB라 저장하지 않는다
+        print("[캡처] LAB_NO_PCAP=1: 미러만 설정하고 pcap은 저장하지 않음")
+        return _NoPcap()
     lf = open(log, "a")
     proc = subprocess.Popen(["tcpdump", "-i", MON_PORT, "-w", str(pcap_path), "-U"],
                             stdout=lf, stderr=lf)
@@ -126,6 +132,19 @@ def start_capture(net, pcap_path: Path):
         print(f"[캡처] tcpdump 시작 실패 (자세한 내용 {log.name})")
         return None
     return proc
+
+
+class _NoPcap:
+    """pcap 없이 미러만 쓸 때 stop_capture가 정리만 하도록 넘기는 빈 프로세스."""
+
+    def terminate(self) -> None:
+        pass
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        pass
 
 
 def stop_capture(proc) -> None:
@@ -266,18 +285,29 @@ def _run_attacks(net, attacks) -> list[tuple[float, float]]:
 INNOCENT_PAIRS = (("h1", "gw"), ("h2", "gw"), ("h3", "gw"), ("h2", "h3"), ("h1", "h2"))
 
 
+def innocent_pairs() -> tuple[tuple[str, str], ...]:
+    """확인할 정상 쌍. 큰 망이면 가장 아래 스위치의 PC끼리와 그 PC에서 게이트웨이까지도 본다."""
+    extra = [h.name for h in HOSTS if h.name.startswith("c")]
+    if TOPO != "large" or not extra:
+        return INNOCENT_PAIRS
+    leaf = {sw: next((n for n in extra if by_name(n).sw == sw), None) for sw in ("s5", "s7", "s9", "s10")}
+    far = [(leaf["s5"], "gw"), (leaf["s10"], "gw"), (leaf["s5"], leaf["s10"]), (leaf["s7"], leaf["s9"])]
+    return INNOCENT_PAIRS + tuple((a, b) for a, b in far if a and b)
+
+
 def check_innocent(net) -> str:
     """차단이 정상 호스트나 스위치 간 연결을 끊지 않았는지 ping으로 확인. '성공/전체'."""
     ok = 0
-    for a, b in INNOCENT_PAIRS:
+    pairs = innocent_pairs()
+    for a, b in pairs:
         p = net.get(a).popen(f"ping -c 3 -i 0.3 -W 1 {by_name(b).ip}", shell=True)
         p.communicate()
         good = p.returncode == 0
         ok += good
         if not good:
             print(f"[run] 정상 통신 실패: {a} → {b}")
-    print(f"[run] 정상 통신 확인 {ok}/{len(INNOCENT_PAIRS)}")
-    return f"{ok}/{len(INNOCENT_PAIRS)}"
+    print(f"[run] 정상 통신 확인 {ok}/{len(pairs)}")
+    return f"{ok}/{len(pairs)}"
 
 
 def run_scenario(scn: Scenario, run_dir: Path, do_pcap: bool, seed: int) -> None:

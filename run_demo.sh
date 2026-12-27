@@ -103,7 +103,7 @@ fi
 
 export PYTHONPATH="$PWD"
 # 컨트롤러·캡처·실험이 같은 토폴로지를 보도록 여기서 정한다
-case "$SCENARIO" in multi_*) export LAB_TOPO=multi ;; *) export LAB_TOPO=single ;; esac
+case "$SCENARIO" in multi_*) export LAB_TOPO=multi ;; large_*) export LAB_TOPO=large ;; *) export LAB_TOPO=single ;; esac
 
 OSKEN_PID=""
 LIVE_PID=""
