@@ -74,7 +74,7 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | DNS 스푸핑 | L7 | w03 |
 | HTTP 플러드 | L7 | w03 |
 
-## 구현 현황 (2026-12-27 기준)
+## 구현 현황 (2026-12-28 기준)
 
 | 항목 | 상태 |
 |---|---|
@@ -82,8 +82,8 @@ ARP와 DHCP는 인증 절차가 없습니다. 그래서 같은 LAN 안의 공격
 | DNS 스푸핑, HTTP 공격 | 위조 DNS 응답과 HTTP 플러드, 각각의 느린 변형을 규칙으로 탐지해 20/20 차단. 배포한 AI는 이 공격을 학습하지 않음 (`eval/results/w15/ext_scenes_20261226.md`) |
 | 여러 스위치, 동시 공격 | 스위치 3대에서 공격자 2명까지 25/25 차단, 정상 통신 유지 (`env/rehearsal.py --set multi`) |
 | 규모 확장 | 스위치 10대·호스트 47대에서 공격 7종 36/36 차단, 정상 5분 5회 경보 0 (`env/rehearsal.py --set large`, `eval/scale_table.py`) |
-| 실제 트래픽 재생 | 공개 캡처(CTU-Normal)의 주소를 실험망에 맞게 바꿔 오프라인·실시간으로 재생, 규칙 변경 전후 비교 (`eval/real_replay.py`, `eval/run_real_live.sh`, `eval/rule_compare.py`) |
-| AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀 (`model/README.md`) |
+| 실제 트래픽 재생 | 공개 캡처(CTU-Normal) 14개, 약 49시간의 주소를 실험망에 맞게 바꿔 오프라인·실시간으로 재생, 규칙 변경 전후 비교 (`eval/real_replay.py`, `eval/run_real_live.sh`, `eval/rule_compare.py`). 오탐을 고치며 맺어진 연결·자기 주소 ARP·mDNS를 구분하고, HTTP 플러드는 계속될 때만 알림 (부록 P·Q·R) |
+| AI 모델 | 계획과 달리 **실험망 데이터(13주차)로만 학습**했고, Kitsune는 외부 확인용으로만 씀. 배포 모델은 15주차에 최근 60초 합·등록된 DHCP 서버 특징을 더한 `rf_w15_ctx` (`model/README.md`) |
 | 최종 판정 기준 | 규칙 OR AI(공격별 임계치 0.95). 결과는 보고서 4.1절 |
 | 자동 차단 | OS-Ken 컨트롤러가 포트를 차단. ARP는 사전 차단(`pre_drop`), 가짜 MAC 공격은 포트 단위(`sdn/portwatch.py`) |
 | 대시보드·알림 | Streamlit 대시보드, 디스코드 알림, LLM 분석(조언만, 차단 결정은 하지 않음). 도는 중인 실험을 실시간으로 보여 주고, 차단 해제 버튼과 경보 패킷 내려받기(`--clip`)가 있음 |
