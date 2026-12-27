@@ -19,6 +19,7 @@
 | N | [w15/normal_load_20261227.md](w15/normal_load_20261227.md) | 정상 60분, 시스템 부하, DHCP 우회 공격 |
 | O | [w15/scale_20261227.md](w15/scale_20261227.md) | 규모 확장: 스위치 10대, 호스트 47대 |
 | P | [w15/real_traffic_20261227.md](w15/real_traffic_20261227.md) | 실제 사용자 트래픽 재생 (공개 캡처 CTU-Normal) |
+| Q | [w15/fp_evasion_20261227.md](w15/fp_evasion_20261227.md) | 실제 트래픽 오탐 줄이기, 새 캡처 4개 검증, 확장 특징 AI, 학습하지 않은 회피 공격 실시간 재시험 ([리허설 표](w15/rehearsals/rehearsal-20261227-fpfix.md)) |
 
 부록 F는 [`docs/final_results.md`](../../docs/final_results.md), K~M은 [`model/results/`](../../model/results)에 있습니다.
 
