@@ -165,6 +165,43 @@ class TestAggregator(unittest.TestCase):
         self.assertEqual(rec["dst_port_values"], [8000])
         self.assertEqual(rec["dst_ports"], 51)      # AI 특징의 뜻은 그대로
 
+    def test_handshakes_count_completed_connections_only(self):
+        # 브라우저: SYN → SYN-ACK → ACK 로 연결이 맺어진다. SYN 플러드: SYN-ACK에 ACK 대신 RST (부록 P)
+        from scapy.all import IP, TCP, Ether
+        cli, srv = "00:00:00:00:00:01", "00:00:00:00:00:fe"
+
+        def tcp(ts, src, dst, sip, dip, sport, dport, flags, ack=None):
+            # 서버 순서 번호는 1000. 정상 클라이언트는 ACK 1001로 답한다
+            seq = 1000 if flags == "SA" else 1
+            ack = ack if ack is not None else (1001 if flags in ("A", "R") else 0)
+            p = (Ether(src=src, dst=dst) / IP(src=sip, dst=dip)
+                 / TCP(sport=sport, dport=dport, flags=flags, seq=seq, ack=ack))
+            p.time = ts
+            self.agg.add(p)
+        for i in range(3):                      # 맺어진 연결 3개
+            tcp(T + 0.1 * i, cli, srv, "10.0.0.1", "10.0.0.254", 40000 + i, 80, "S")
+            tcp(T + 0.1 * i + 0.01, srv, cli, "10.0.0.254", "10.0.0.1", 80, 40000 + i, "SA")
+            tcp(T + 0.1 * i + 0.02, cli, srv, "10.0.0.1", "10.0.0.254", 40000 + i, 80, "A")
+        for i in range(4):                      # 맺지 않은 SYN 4개 (RST로 끊음)
+            tcp(T + 0.5 + 0.05 * i, cli, srv, "10.0.0.1", "10.0.0.254", 41000 + i, 80, "S")
+            tcp(T + 0.51 + 0.05 * i, srv, cli, "10.0.0.254", "10.0.0.1", 80, 41000 + i, "SA")
+            tcp(T + 0.52 + 0.05 * i, cli, srv, "10.0.0.1", "10.0.0.254", 41000 + i, 80, "R")
+        for i in range(2):                      # SYN-ACK를 못 본 공격자가 ACK를 짐작해 보냄 (번호가 틀림)
+            tcp(T + 0.8 + 0.05 * i, cli, srv, "10.0.0.1", "10.0.0.254", 42000 + i, 80, "S")
+            tcp(T + 0.81 + 0.05 * i, srv, cli, "10.0.0.254", "10.0.0.1", 80, 42000 + i, "SA")
+            tcp(T + 0.82 + 0.05 * i, cli, srv, "10.0.0.1", "10.0.0.254", 42000 + i, 80, "A", ack=12345)
+        rec = [r for r in self.agg.flush(None)[1][0] if r["host"]["mac"] == cli][0]
+        self.assertEqual((rec["tcp_syn"], rec["tcp_handshakes"]), (9, 3))
+
+    def test_unsolicited_reply_for_own_address_is_marked(self):
+        gw = "00:00:00:00:00:fe"
+        for i in range(3):                      # 게이트웨이가 자기 주소를 알림 (등록된 것과 같음)
+            self.agg.add(self.pkt(T + i * 0.1, gw, "10.0.0.254", "10.0.0.1"))
+        self.agg.add(self.pkt(T + 0.5, ATK["mac"], "10.0.0.254", "10.0.0.1"))   # 공격자는 남의 주소
+        recs = {r["host"]["mac"]: r for r in self.agg.flush(None)[1][0]}
+        self.assertEqual((recs[gw]["arp_rep_unsolicited"], recs[gw]["arp_rep_unsolicited_own"]), (3, 3))
+        self.assertEqual(recs[ATK["mac"]]["arp_rep_unsolicited_own"], 0)
+
     def test_unknown_mac_goes_to_null_segment(self):
         self.agg.add(self.pkt(T, "02:aa:bb:cc:dd:01", "10.0.0.9", "10.0.0.1", op=1))
         segs = self.agg.flush(None)[1][1]

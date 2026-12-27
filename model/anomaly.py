@@ -31,19 +31,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from common.records import read, write  # noqa: E402
+from rules.detect import half_open_syn, unsolicited_foreign  # noqa: E402
 
-HOST = ["pkts", "bytes", "arp_req", "arp_rep", "arp_grat", "arp_rep_unsolicited", "arp_ip_claims",
+# 패킷 수(pkts)와 접속한 상대 수(dst_ips)는 뺐다. 실제 사용자는 실험망 정상 기기보다 훨씬 많은 서버와
+# 통신해서 알림의 대부분이 이 둘이었고, 실험망 공격 실험에서 알린 수는 둘을 빼도 같았다 (부록 Q)
+HOST = ["bytes", "arp_req", "arp_rep", "arp_grat", "arp_rep_unsolicited", "arp_ip_claims",
         "arp_ip_conflicts", "dhcp_offer", "dhcp_ack", "dhcp_discover", "tcp_syn", "tcp_synack_in",
-        "tcp_rst_in", "icmp_unreach_in", "dst_ips", "dst_ports", "dns_resp"]
+        "tcp_rst_in", "icmp_unreach_in", "dst_ports", "dns_resp"]
+# 포트 단위 SYN 수도 뺐다. 연결이 맺어졌는지 모르는 값이라 실제 브라우저에서 울렸고, 호스트 단위의
+# '맺지 못한 SYN'이 같은 공격을 본다 (실험망 공격 실험에서 알린 수 그대로, 부록 Q)
 SEG = ["src_macs", "new_src_macs", "dhcp_discover", "dhcp_chaddrs", "dhcp_offer", "dhcp_servers",
-       "arp_rep", "tcp_syn"]
+       "arp_rep"]
 NAMES = {
     "pkts": "패킷 수", "bytes": "바이트 수", "arp_req": "ARP 요청", "arp_rep": "ARP 응답",
     "arp_grat": "스스로 알리는 ARP", "arp_rep_unsolicited": "요청 없는 ARP 응답",
     "arp_ip_claims": "주장한 IP 수", "arp_ip_conflicts": "IP 주인 충돌", "dhcp_offer": "DHCP 주소 제안",
-    "dhcp_ack": "DHCP 승인", "dhcp_discover": "DHCP 주소 요청", "tcp_syn": "TCP 연결 시도",
-    "tcp_synack_in": "받은 연결 응답", "tcp_rst_in": "받은 연결 거절", "icmp_unreach_in": "받은 도달 불가 응답",
-    "dst_ips": "접속한 상대 수", "dst_ports": "접속한 포트 수", "dns_resp": "DNS 응답",
+    "dhcp_ack": "DHCP 승인", "dhcp_discover": "DHCP 주소 요청", "tcp_syn": "맺지 못한 TCP 연결 시도",
+    "tcp_synack_in": "이어지지 않은 연결 응답", "tcp_rst_in": "받은 연결 거절", "icmp_unreach_in": "받은 도달 불가 응답",
+    "dst_ips": "접속한 상대 수", "dst_ports": "연결을 시도한 포트 수", "dns_resp": "DNS 응답",
     "src_macs": "포트의 MAC 수", "new_src_macs": "포트의 새 MAC 수", "dhcp_chaddrs": "DHCP를 요청한 기기 수",
     "dhcp_servers": "DHCP 서버 수"}
 MARGIN = 1.5      # 검증 실험에서 평상시 알림이 0이 되는 가장 작은 값 (1.0, 1.2, 1.5, 2.0 중)
@@ -58,6 +63,21 @@ def fields(rec: dict) -> list[str]:
 
 def key_of(rec: dict) -> str:
     return f"{rec['type']}:{rec['win']}"
+
+
+def value(rec: dict, k: str) -> float:
+    """알림에 쓰는 값. 호스트 창에서는 공격과 직접 관련된 쪽으로 좁힌다 (옛 기록은 원래 값):
+    tcp_syn·tcp_synack_in → 연결로 이어지지 않은 것, arp_rep_unsolicited → 자기 주소가 아닌 것, dst_ports → SYN을 보낸 포트."""
+    if rec.get("type") == "feat_host":
+        if k == "tcp_syn":
+            return half_open_syn(rec)
+        if k == "tcp_synack_in":     # 받은 SYN-ACK 중 연결로 이어지지 않은 것 (스캔하면 RST로 끊는다)
+            return max(0, int(rec.get(k) or 0) - int(rec.get("tcp_handshakes") or 0))
+        if k == "arp_rep_unsolicited":
+            return unsolicited_foreign(rec)
+        if k == "dst_ports" and "dst_port_values" in rec:
+            return len(rec["dst_port_values"])
+    return rec.get(k) or 0
 
 
 def features(run: Path) -> list[dict]:
@@ -84,7 +104,7 @@ def learn(runs: list[Path]) -> dict:
                 windows += 1
                 t = top.setdefault(key_of(r), {})
                 for k in fields(r):
-                    t[k] = max(t.get(k, 0), r.get(k) or 0)
+                    t[k] = max(t.get(k, 0), value(r, k))
     return {"max": top, "windows": windows, "runs": len(runs)}
 
 
@@ -97,8 +117,8 @@ class RangeDetector:
         top = self.max.get(key_of(rec)) if fields(rec) else None
         if top is None:
             return []
-        hit = [{"feature": k, "value": rec.get(k) or 0, "normal_max": top.get(k, 0)}
-               for k in fields(rec) if (rec.get(k) or 0) > top.get(k, 0) * self.margin]
+        hit = [{"feature": k, "value": value(rec, k), "normal_max": top.get(k, 0)}
+               for k in fields(rec) if value(rec, k) > top.get(k, 0) * self.margin]
         return sorted(hit, key=lambda h: -h["value"] / (h["normal_max"] or 0.1))
 
 

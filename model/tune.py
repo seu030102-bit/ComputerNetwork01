@@ -63,14 +63,19 @@ def split3(runs: list[Path], n_val: int = 2, n_test: int = 3) -> dict[str, list[
     return out
 
 
-def fit(train_runs: list[Path], seed: int = 0) -> dict:
+def fit(train_runs: list[Path], seed: int = 0, features: str = "base") -> dict:
     import numpy as np
-    from model.dataset import FEATURES
-    X, y, meta = build(train_runs)
+    from model.dataset import CTX_TRANSFORM, FEATURES, FEATURES_CTX, FEATURES_CTX_ONLY
+    feats, transform = {"ctx": (FEATURES_CTX, CTX_TRANSFORM), "ctxonly": (FEATURES_CTX_ONLY, CTX_TRANSFORM)
+                        }.get(features, (FEATURES, None))
+    X, y, meta = build(train_runs, feats, transform)
     keep = keep_rows(meta)
     clf = make_model(seed)
     clf.fit(np.array(X, dtype=float)[keep], np.array(y)[keep])
-    return {"model": clf, "features": FEATURES, "classes": clf.classes_.tolist()}
+    out = {"model": clf, "features": feats, "classes": clf.classes_.tolist()}
+    if transform:
+        out["transform"] = transform
+    return out
 
 
 class RunCache:
@@ -84,6 +89,8 @@ class RunCache:
             if f.exists():
                 recs += [r for r in read(f) if r.get("type") == "feat_host"]
         self.recs = sorted(recs, key=lambda r: r["ts"])
+        from model.dataset import legit_dhcp_of
+        det.reset(known_from_run(d), legit_dhcp_of(d))
         self.X = [det.vector(r) for r in self.recs]
         self.P = det.proba(self.X) if self.recs else []
         self.known = known_from_run(d)
@@ -96,6 +103,8 @@ class RunCache:
         det.known, det.thresholds = self.known, thresholds
         det.last.clear()
         det.seq = 0
+        det.first_seen.clear()
+        det.new_times.clear()
         out = []
         for r, pr, x in zip(self.recs, self.P, self.X):
             a = det.decide(r, pr, x, alert_ts=r["ts"])
@@ -232,14 +241,19 @@ def main() -> None:
     p.add_argument("--check-runs", nargs="*", default=[],
                    help="바깥 확인용 실험 폴더(예: Kitsune). 임계치 고르기에는 안 씀")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--extra-normal", nargs="*", default=[],
+                   help="학습에 더할 정상 전용 실험(공격 없음). 예: 정상 기기 DHCP 접속, 정상 10분 (15주차)")
+    p.add_argument("--features", choices=["base", "ctx", "ctxonly"], default="base",
+                   help="ctx: 실패한 SYN, 최근 60초 합, 등록 DHCP 서버 여부를 더하고 log1p로 바꿈 (15주차)")
     a = p.parse_args()
 
     runs = all_runs(a.runs_dir)
     sp = split3(runs)
     train = [d for d in sp["train"] if a.evasive_train or not is_evasive(run_info(d)["scenario"])]
+    train += [Path(x) for x in a.extra_normal]
     print(f"[tune] 학습 {len(train)}개 / 검증 {len(sp['val'])}개 / 평가 {len(sp['test'])}개 실험"
           f" (회피 학습: {'예' if a.evasive_train else '아니오'}, scikit-learn {sklearn.__version__})")
-    bundle = fit(train, a.seed)
+    bundle = fit(train, a.seed, a.features)
     model_path = ROOT / "model" / f"rf_{a.tag}.joblib"
     joblib.dump(bundle, model_path)
     det = AiDetector(None, 0.5, bundle=bundle)
@@ -272,7 +286,8 @@ def main() -> None:
     doc = {
         "default": 0.5, "per_attack": chosen,
         "how": "검증 실험(시나리오별 앞 5회 다음 2회)에서 탐지를 줄이지 않는 값 중 틀린 경보 최소, 같으면 높은 값",
-        "model": model_path.name, "evasive_train": a.evasive_train,
+        "model": model_path.name, "evasive_train": a.evasive_train, "features": a.features,
+        "extra_normal": sorted(Path(x).name for x in a.extra_normal),
         "runs_dir": str(Path(a.runs_dir).name), "sklearn": sklearn.__version__,
         "val_runs": len(val), "test_runs": len(test),
     }
@@ -280,7 +295,7 @@ def main() -> None:
         Path(a.out).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"\n[저장] {a.out}")
     md = [f"# 임계치·혼합 기준 ({a.tag})", "",
-          f"- 회피 공격 학습: {'예' if a.evasive_train else '아니오'} · 학습 {len(train)} / 검증 {len(val)} / "
+          f"- 회피 공격 학습: {'예' if a.evasive_train else '아니오'} · 특징: {a.features} · 학습 {len(train)} / 검증 {len(val)} / "
           f"평가 {len(test)} 실험 · scikit-learn {sklearn.__version__}",
           f"- 고른 임계치: {json.dumps(chosen, ensure_ascii=False)}", "",
           "## 검증: 종류별 탐지/공격·틀린 경보", "", *grid_md, "",

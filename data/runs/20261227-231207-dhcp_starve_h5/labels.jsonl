@@ -1,0 +1,1 @@
+{"v":1,"type":"label","ts":1798380774.8099427,"attack_id":"a01","attack":"dhcp_starve","start_ts":1798380744.2478306,"end_ts":1798380774.8099427,"attacker":{"mac":"00:00:00:00:00:05","ip":"10.0.0.5","sw":"s1","port":7},"target":{"mac":"00:00:00:00:00:fd","ip":"10.0.0.253","sw":"s1","port":6},"evasive":false,"params":{"tool":"scapy","rate_pps":20,"attacker_host":"h5"}}

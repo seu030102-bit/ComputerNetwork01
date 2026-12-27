@@ -33,14 +33,15 @@ from common.records import make  # noqa: E402
 
 WINDOWS = (1, 5)
 UNSOLICITED_WINDOW = 5.0  # 요청-응답을 짝지을 때 보는 시간(초)
+HANDSHAKE_SEC = 30.0       # SYN-ACK 뒤 이 시간 안에 온 ACK만 연결 성립으로 셈
 
 
 class HostAgg:
     """한 (창, MAC)의 집계."""
     __slots__ = ("pkts", "bytes", "arp_req", "arp_rep", "arp_grat",
-                 "arp_rep_unsolicited", "claims", "conflicts",
+                 "arp_rep_unsolicited", "arp_rep_unsolicited_own", "claims", "conflicts",
                  "dhcp_offer", "dhcp_ack", "dhcp_discover",
-                 "tcp_syn", "tcp_synack_in", "tcp_rst_in", "icmp_unreach_in",
+                 "tcp_syn", "tcp_synack_in", "tcp_rst_in", "icmp_unreach_in", "tcp_handshakes",
                  "dns_resp", "http_req", "dst_ip_count", "dst_port_set", "syn_port_set", "ip")
 
     def __init__(self):
@@ -126,6 +127,10 @@ class FeatureAggregator:
         self.windows = tuple(windows)
         self.bindings: dict[str, str] = {}       # ip -> mac (학습된 대응표)
         self.recent_req: dict[str, float] = {}   # who-has 대상 ip -> 마지막 요청 시각
+        # SYN-ACK를 받고 아직 ACK로 답하지 않은 연결 (클라이언트 IP, 포트, 서버 IP, 포트) -> (시각, 기대하는 ACK 번호).
+        # 클라이언트가 그 번호(SYN-ACK의 순서 번호 + 1)로 ACK를 보내면 연결이 맺어진 것(tcp_handshakes).
+        # SYN 플러드·스캔은 맺지 않는다 (RFC 4987). SYN-ACK를 못 보는 공격자가 ACK를 짐작해 보내도 번호가 맞지 않는다
+        self.pending_synack: dict[tuple, float] = {}
         self.seen_src_macs: set[str] = set()     # 지금까지 등장한 출발지 MAC(새 MAC 판정용)
         # 집계: win -> window_index -> key -> Agg
         self.host_agg = {w: defaultdict(lambda: defaultdict(HostAgg)) for w in self.windows}
@@ -170,7 +175,7 @@ class FeatureAggregator:
         sw, port = self._port_of(smac)
 
         # ARP 상태 갱신 (전역 시간순)
-        is_unsolicited = conflict_ip = claim_ip = None
+        is_unsolicited = conflict_ip = claim_ip = claims_own = None
         arp_kind = None
         if p.arp_op is not None:
             psrc, pdst = p.arp_psrc, p.arp_pdst
@@ -183,6 +188,8 @@ class FeatureAggregator:
                 claim_ip = psrc
                 last = self.recent_req.get(psrc)
                 is_unsolicited = (last is None) or (ts - last > UNSOLICITED_WINDOW)
+                # 등록된 자기 주소를 알리는 응답(게이트웨이의 주기적 알림 등)은 사칭이 아니다
+                claims_own = self.mac2ip.get(hwsrc) == psrc
                 bound = self.bindings.get(psrc)
                 if bound is not None and bound != hwsrc:
                     conflict_ip = psrc
@@ -205,6 +212,20 @@ class FeatureAggregator:
         is_ip = p.ip_src is not None
         flags = p.tcp_flags
         is_syn = flags is not None and flags & 0x02 and not flags & 0x10
+        handshake = False
+        if is_ip and flags is not None and p.tcp_sport is not None:
+            if flags & 0x12 == 0x12:            # 서버의 SYN-ACK
+                if len(self.pending_synack) > 50000:
+                    self.pending_synack = {k: v for k, v in self.pending_synack.items()
+                                           if ts - v[0] < HANDSHAKE_SEC}
+                self.pending_synack[(p.ip_dst, p.tcp_dport, p.ip_src, p.tcp_sport)] = (
+                    ts, ((p.tcp_seq or 0) + 1) & 0xFFFFFFFF)
+            elif flags & 0x10 and not flags & 0x07:   # 클라이언트의 ACK (SYN·RST·FIN 없음)
+                key = (p.ip_src, p.tcp_sport, p.ip_dst, p.tcp_dport)
+                got = self.pending_synack.get(key)
+                if got is not None and p.tcp_ack == got[1]:
+                    del self.pending_synack[key]
+                    handshake = ts - got[0] < HANDSHAKE_SEC
         for w in self.windows:
             idx = idxs[w]
             h = self.host_agg[w][idx][smac]
@@ -217,6 +238,8 @@ class FeatureAggregator:
                 if flags is not None:
                     if p.tcp_dport:
                         h.dst_port_set.add(p.tcp_dport)
+                    if handshake:
+                        h.tcp_handshakes += 1
                     if is_syn:
                         h.tcp_syn += 1
                         if p.tcp_dport:
@@ -226,7 +249,9 @@ class FeatureAggregator:
                 elif p.udp_dport is not None:
                     if p.udp_dport:
                         h.dst_port_set.add(p.udp_dport)
-                    if p.dns_qr == 1:
+                    # DNS 서버의 응답(출발 포트 53)만 센다. 기기가 자기 이름을 알리는 mDNS(5353) 응답은 실제 LAN에서
+                    # 늘 나오고 다른 기기의 질의에 끼어드는 것이 아니다 (부록 Q)
+                    if p.dns_qr == 1 and p.udp_sport == 53:
                         h.dns_resp += 1
             if arp_kind == "req":
                 h.arp_req += 1
@@ -236,6 +261,8 @@ class FeatureAggregator:
                     h.arp_grat += 1
                 if is_unsolicited:
                     h.arp_rep_unsolicited += 1
+                    if claims_own:
+                        h.arp_rep_unsolicited_own += 1
                 if claim_ip:
                     h.claims.add(claim_ip)
                 if conflict_ip:
@@ -318,10 +345,12 @@ class FeatureAggregator:
                 pkts=h.pkts, bytes=h.bytes, arp_req=h.arp_req,
                 arp_rep=h.arp_rep, arp_grat=h.arp_grat,
                 arp_rep_unsolicited=h.arp_rep_unsolicited,
+                arp_rep_unsolicited_own=h.arp_rep_unsolicited_own,
                 arp_ip_claims=len(h.claims), arp_ip_conflicts=len(h.conflicts),
                 dhcp_offer=h.dhcp_offer, dhcp_ack=h.dhcp_ack,
                 dhcp_discover=h.dhcp_discover, tcp_syn=h.tcp_syn,
                 tcp_synack_in=h.tcp_synack_in, tcp_rst_in=h.tcp_rst_in,
+                tcp_handshakes=h.tcp_handshakes,
                 icmp_unreach_in=h.icmp_unreach_in,
                 dst_ips=len(h.dst_ip_count), dst_ports=len(h.dst_port_set),
                 dst_port_values=sorted(h.syn_port_set),

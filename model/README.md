@@ -64,6 +64,46 @@ python3 eval/evaluate.py data/runs/<run_id> ...
 test에 실험망과 Kitsune가 함께 있으면 출처별 성능표도 따로 출력하고, 시나리오가 여럿이면
 시나리오별 탐지(공격 행)·오탐(정상 행)도 출력합니다(`metrics_*.json`의 `by_scenario`).
 
+## 15주차: 배포 모델 `rf_w15_ctx.joblib` (확장 특징, 부록 Q)
+
+14주차 모델(`rf_w14_seen.joblib`)은 그대로 두고, 같은 13주차 데이터와 같은 분할로 특징만 늘린 모델을 배포한다
+(`run_demo.sh`, `eval/real_replay.py`의 기본값). 판정 기준은 14주차와 같다(규칙 OR AI, 공격별 임계치 모두 0.95).
+
+- **더한 특징** (`dataset.FEATURES_CTX`): 실패한 SYN(`syn_fail` = SYN − 받은 SYN-ACK), 같은 호스트의 최근 60초 합
+  7개(`ctx_*`: SYN, 실패한 SYN, 받은 RST, DHCP 요청, 요청 없는 ARP 응답, DHCP 제안, 목적지 포트 수),
+  등록된 DHCP 서버인지(`legit_dhcp`). 개수 특징은 log(1+x)로 바꾼다. 60초 합은 1초·5초 창 하나에 드러나지 않는 느린 공격을 위한 것이다.
+- **정상 기기 DHCP 접속을 정상으로 더 배움:** 13주차 데이터에는 접속하는 정상 기기가 없어, 새 기기가 DISCOVER를 3번 보내면
+  DHCP 고갈로 봤다. 정상 기기 동시 접속 실험과 정상 10분 실험의 앞쪽 14회(`extra_normal_w15.txt`)를 학습에만 더했다.
+- **공격이 끝난 직후 60초의 공격자 창은 학습에서 뺀다.** 라벨은 '정상'인데 60초 합에 공격이 남아 있어,
+  넣으면 "60초 합이 크면 정상"을 배운다.
+- **등록된 기기를 가짜 MAC 공격자로 보지 않는다** (`infer.SPOOFED_MAC_ATTACKS`): MAC 플러딩·DHCP 고갈은 가짜 MAC을
+  만드는 공격이라, 등록된 기기의 MAC에 이 판정이 나면 버린다. 실제 트래픽에서 정상 PC의 DHCP 요청 1번을 DHCP 고갈로 본 경보가 이것으로 사라졌다.
+  등록되지 않은 MAC에도, 그 MAC이 최근 60초 안에 처음 나타났고 60초 안에 처음 나타난 MAC이 3개 이상일 때만 판정한다(`NEW_MAC_SEC`, `NEW_MAC_MIN`).
+  새 캡처 CTU-18에서 몇 시간째 있던 휴대폰 2대의 주소 재요청을 DHCP 고갈로 본 경보 2건이 이것으로 사라졌다. 대신 실시간 느린 DHCP 고갈의 AI 탐지가 3.5초 안팎으로 늦어졌다(차단 시각 8.6초는 같다, 부록 Q).
+
+| 평가 (학습·임계치 선택에 안 쓴 45회, 현재 규칙) | w14 (이전 배포) | **w15 (배포)** |
+|---|---:|---:|
+| 회피 공격까지 학습, 규칙 OR AI | 42/42, 틀린 경보 0 | **42/42, 틀린 경보 0** |
+| 회피 공격을 학습하지 않음, 규칙 OR AI | 36/42, 틀린 경보 10 | **36/42, 틀린 경보 0** |
+| 회피 공격을 학습하지 않음, AI만 (0.5) | 35/42, 11 | 36/42, 0 |
+
+학습하지 않은 회피 공격에서 틀린 경보 10건은 모두 정상 DHCP 서버를 가짜 DHCP로 본 것이었고, `legit_dhcp`로 0이 됐다.
+놓친 6회는 그대로다: 느린 포트 스캔 3회(수집 당시 도구가 62초에 SYN 2개만 보냄, 평가 불가)와 정상 트래픽에 섞은 스캔 3회.
+섞은 스캔은 규칙의 60초 포트 누적이 잡는데, 13주차 기록에는 그 계산에 필요한 포트 번호(`dst_port_values`)가 없어
+표에는 놓침으로 남는다. 실시간 재시험은 부록 Q에 있다.
+
+```bash
+bash model/build_demo_model.sh     # rf_w14_seen과 rf_w15_ctx를 다시 만들고 임계치가 저장소 값과 같은지 확인
+mapfile -t EXTRA < model/extra_normal_w15.txt
+python3 model/tune.py --runs-dir data/w13_runs --evasive-train --features ctx --extra-normal "${EXTRA[@]}" \
+    --tag w15_ctx --out model/thresholds_w15.json                  # results/w15_ctx.md
+python3 model/tune.py --runs-dir data/w13_runs --features ctx --extra-normal "${EXTRA[@]}" \
+    --tag w15_ctx_unseen                                           # 회피 공격 안 배움, results/w15_ctx_unseen.md
+```
+
+`results/w15_ctx*.md`의 '규칙' 줄은 `data/w13_runs`에 저장된 12월 초 규칙 경보다. 위 표의 '현재 규칙'은 같은 특징에
+지금의 `rules/detect.py`를 다시 돌린 값이다(부록 Q 3절).
+
 ## 14주차: 혼합 판정 기준과 임계치 (`tune.py`, `thresholds.json`)
 
 ### 최종 판정 기준
@@ -309,7 +349,9 @@ python3 model/live_infer.py --run-dir data/runs/<run_id> --replay
 | `live_infer.py` | 실시간 추론: 특징 파일을 따라 읽어 즉시 판정, 판정 시간 측정 |
 | `compare.py` | 규칙 vs AI 시나리오별 비교표 (13주차) |
 | `tune.py` | 학습/검증/평가 분할, 공격별 임계치 고르기, 규칙·AI·OR·AND 평가표 (14주차) |
-| `thresholds.json` | 14주차에 고른 공격별 임계치 (최종 판정 기준) |
+| `thresholds.json` | 14주차에 고른 공격별 임계치 (`rf_w14_seen`용) |
+| `thresholds_w15.json` | 15주차 배포 모델 `rf_w15_ctx`의 임계치 (최종 판정 기준) |
+| `extra_normal_w15.txt` | 15주차 모델 학습에 더한 정상 실험 14회 |
 | `kitsune_import.py` | Kitsune ARP MitM pcap → 실험 폴더(meta.json, labels.jsonl) 변환 |
 
 ## 라벨링
@@ -477,6 +519,7 @@ Kitsune의 패킷 라벨은 실제 공격과 어긋나서, 공격 구간은 pcap
   정상 DHCP 서버(`…:fd`)가 OFFER로 계속 답하는 창을 AI가 dhcp_rogue로 36번 판정했습니다.
   규칙은 서버 목록(`legit_dhcp`)을 써서 피합니다. `feat_host`에 예를 들어
   `dhcp_offer_unregistered`(등록 안 된 서버의 OFFER 수)가 있으면 AI도 구분할 수 있습니다.
+  → **15주차에 반영**: `rf_w15_ctx`의 `legit_dhcp` 특징(등록된 DHCP 서버인지). 회피 공격을 학습하지 않은 경우의 틀린 경보 10건이 0이 됐습니다.
 - **`label.py` 규칙은 흔적 없는 공격 창도 공격으로 라벨합니다.** 공격 구간과 겹치기만 하면
   배경 패킷 3개(210바이트)만 있는 창도 dhcp_rogue·dhcp_starve가 됩니다(11주차 데이터 14행,
   Kitsune ARP 69행, 13주차 데이터 600행 — `port_scan_slow`는 라벨이 실제 스캔보다 약 30초 일찍

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,13 @@ sys.path.insert(0, str(ROOT))
 from common.records import make, read, write  # noqa: E402
 
 DEDUP_SEC = 10.0
+
+
+SPOOFED_MAC_ATTACKS = ("dhcp_starve", "mac_flood")
+# 가짜 MAC 공격은 처음 보는 MAC을 계속 만든다. 등록되지 않은 MAC에 이 판정을 내리려면 그 MAC이 최근에 처음 나타났고,
+# 최근 NEW_MAC_SEC초 안에 처음 나타난 MAC이 NEW_MAC_MIN개 이상이어야 한다 (실제 LAN의 오래 있던 기기가 주소를 다시 요청한 것, 부록 Q)
+NEW_MAC_SEC = 60.0
+NEW_MAC_MIN = 3
 
 
 class AiDetector:
@@ -42,6 +50,12 @@ class AiDetector:
         self.clf = bundle["model"]
         self.feats = bundle["features"]
         self.classes = list(bundle["classes"])
+        # 15주차 확장 모델: 최근 60초 합 등을 붙이고(log1p로 바꿔) 판정. 옛 모델은 그대로
+        from model.dataset import Context, uses_context
+        self.transform = bundle.get("transform")
+        self.ctx = Context() if uses_context(self.feats) else None
+        self.first_seen: dict[str, float] = {}      # 등록되지 않은 MAC → 처음 본 시각
+        self.new_times: deque = deque()             # 최근 NEW_MAC_SEC초 안에 처음 본 MAC의 시각
         if single_thread and hasattr(self.clf, "n_jobs"):
             # 한 줄씩 판정할 때는 병렬 작업 분배 비용이 판정보다 커서 1스레드가 빠름
             self.clf.set_params(n_jobs=1)
@@ -80,20 +94,55 @@ class AiDetector:
         ci = self.classes.index(cls)
         # shap 버전에 따라 [클래스][행][특징] 리스트 또는 (행, 특징, 클래스) 배열
         vals = sv[ci][0] if isinstance(sv, list) else sv[0, :, ci]
-        top = sorted(zip(self.feats, x, vals), key=lambda t: -t[2])[:k]
+        top = sorted(zip(self.feats, self.shown(x), vals), key=lambda t: -t[2])[:k]
         out = [{"feature": f, "value": float(v), "shap": round(float(s), 4)}
                for f, v, s in top if s > 0]
         return out, (time.perf_counter() - t0) * 1000
 
+    def reset(self, known: set[str] | None = None, legit_dhcp=None) -> None:
+        """새 실험을 시작할 때: 중복 제거·최근 60초 기록을 비운다."""
+        from model.dataset import Context
+        self.known = known
+        self.last.clear()
+        self.seq = 0
+        self.first_seen.clear()
+        self.new_times.clear()
+        if self.ctx is not None:
+            self.ctx = Context(legit_dhcp)
+
     def vector(self, rec: dict) -> list[float]:
-        return [float(rec.get(k, 0) or 0) for k in self.feats]
+        """기록 한 줄 → 모델 입력. 확장 모델은 기록이 시각순으로 들어와야 한다(최근 60초 합)."""
+        from model.dataset import vectorize
+        if self.ctx is not None:
+            rec = self.ctx.enrich(rec)
+        return vectorize(rec, self.feats, self.transform)
+
+    def shown(self, x: list[float]) -> list[float]:
+        """경보 근거에 적을 값: log1p로 바꾼 특징은 원래 개수로 되돌린다."""
+        import math
+        if self.transform != "log1p":
+            return x
+        from model.dataset import _NO_LOG
+        return [v if f in _NO_LOG else round(math.expm1(v), 3) for f, v in zip(self.feats, x)]
 
     def proba(self, rows: list[list[float]]):
         import numpy as np
         return self.clf.predict_proba(np.array(rows, dtype=float))
 
+    def note_mac(self, rec: dict) -> None:
+        """등록되지 않은 MAC이 처음 나타난 시각을 기록 (모든 기록에 대해, 시각순으로)."""
+        mac = ((rec.get("host") or {}).get("mac") or "").lower()
+        ts = float(rec["ts"])
+        if mac and self.known is not None and mac not in self.known and mac not in self.first_seen:
+            self.first_seen[mac] = ts
+            self.new_times.append(ts)
+        while self.new_times and self.new_times[0] < ts - NEW_MAC_SEC:
+            self.new_times.popleft()
+
     def decide(self, rec: dict, pr, x: list[float], alert_ts: float) -> dict | None:
-        """확률 한 줄 → 경보(또는 None). 임계치·가짜 MAC·10초 중복 제거를 적용."""
+        """확률 한 줄 → 경보(또는 None). 임계치·가짜 MAC·10초 중복 제거를 적용. 기록마다 시각순으로 부른다."""
+        if rec.get("type", "feat_host") == "feat_host":
+            self.note_mac(rec)
         best, best_p = None, 0.0
         for ci, c in enumerate(self.classes):
             if c != "normal" and pr[ci] > best_p:       # normal을 제외한 최고 확률 공격
@@ -101,7 +150,16 @@ class AiDetector:
         if best is None or best_p < self.thresholds.get(best, self.threshold):
             return None
         host = rec["host"]
+        # DHCP 고갈·MAC 플러딩은 가짜 MAC을 대량으로 만드는 공격이다. 등록된 기기가 자기 주소를 한 번
+        # 요청한 것(재부팅 등)을 이 두 공격으로 보지 않는다 (실제 사용자 캡처에서 찾은 오탐, 부록 P)
+        if (best in SPOOFED_MAC_ATTACKS and self.known is not None
+                and (host.get("mac") or "").lower() in self.known):
+            return None
         if self.known is not None and host["mac"] not in self.known:
+            if best in SPOOFED_MAC_ATTACKS:
+                first = self.first_seen.get((host.get("mac") or "").lower(), float("-inf"))
+                if first < rec["ts"] - NEW_MAC_SEC or len(self.new_times) < NEW_MAC_MIN:
+                    return None
             host = {**host, "mac": None, "ip": None}
         key = (best, host["mac"])
         if self.last.get(key, -1e9) > rec["ts"] - DEDUP_SEC:
@@ -115,7 +173,7 @@ class AiDetector:
             evidence.update(method="shap", top_features=why[0], explain_ms=round(why[1], 3))
             reason = ", ".join(f"{t['feature']}={t['value']:g}" for t in why[0][:2])
         else:
-            top = sorted(zip(self.feats, x), key=lambda t: -t[1])[:4]
+            top = sorted(zip(self.feats, self.shown(x)), key=lambda t: -t[1])[:4]
             evidence.update(method="value", top_features=[
                 {"feature": f, "value": float(v)} for f, v in top])
             reason = ""
@@ -153,9 +211,8 @@ def infer_run(run_dir: Path, det: AiDetector) -> int:
         if f.exists():
             recs += [r for r in read(f) if r.get("type") == "feat_host"]
     recs.sort(key=lambda r: r["ts"])
-    det.known = known_from_run(run_dir)
-    det.last.clear()
-    det.seq = 0
+    from model.dataset import legit_dhcp_of
+    det.reset(known_from_run(run_dir), legit_dhcp_of(run_dir))
     n = 0
     out = run_dir / "alerts_ai.jsonl"
     with open(out, "w", encoding="utf-8") as fh:

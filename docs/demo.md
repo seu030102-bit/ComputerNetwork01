@@ -61,11 +61,12 @@ sudo python3 env/rehearsal.py --set ai --repeat 3   # AI 장면 3회 (장면당 
 
 ### 장면에서 말할 때 주의
 
-- **AI 장면(5)**: 오프라인 근거는 `model/results/w14_seen.md`(dhcp_starve_slow 규칙 0/3, AI 3/3·오탐 0).
-  모델은 회피 공격까지 학습한 `rf_w14_seen`이라, "숨는 공격을 AI가 전부 잡는다"고 말하지 않습니다.
-  학습하지 않은 회피 유형은 놓칩니다(`model/results/w14_unseen.md`의 port_scan_slow·mixed_attack 0/3).
-- AI 경보는 공격별 임계치(`model/thresholds.json`, 모두 0.95) 이상일 때만 납니다. 터미널의 "임계치 0.5"는 기본값 표시입니다.
-- AI 장면의 탐지는 1~2초지만 **차단은 몇 초 늦습니다**. 정상 기기의 재요청과 구분하려고 6초를 기다리기 때문입니다
+- **AI 장면(5)**: 오프라인 근거는 `model/results/w15_ctx.md`(dhcp_starve_slow 규칙 0/3, AI 3/3·오탐 0).
+  모델은 회피 공격까지 학습한 `rf_w15_ctx`(15주차 배포, 이전 `rf_w14_seen`)라, "숨는 공격을 AI가 전부 잡는다"고 말하지 않습니다.
+  AI는 학습하지 않은 회피 유형을 놓칩니다(`model/results/w15_ctx_unseen.md`의 port_scan_slow·mixed_attack 0/3). 실시간에서는 규칙의 60초 누적이 이 둘을 막았습니다(부록 Q).
+- 등록되지 않은 MAC의 DHCP 고갈 판정은 처음 보는 MAC이 60초에 3개 이상일 때만 냅니다. 그래서 AI 탐지가 1초대가 아니라 3.5초 안팎입니다(부록 Q).
+- AI 경보는 공격별 임계치(`model/thresholds_w15.json`, 모두 0.95) 이상일 때만 납니다. 터미널의 "임계치 0.5"는 기본값 표시입니다.
+- AI 장면의 탐지는 3.5초 안팎이고 **차단은 그보다 몇 초 늦습니다**(8.6초 안팎). 정상 기기의 재요청과 구분하려고 6초를 기다리기 때문입니다
   (`sdn/portwatch.py`, `eval/results/w15/dhcp_join.md`). 리허설 표의 탐지·차단 시간을 그대로 말합니다.
 - 장면 4(`port_scan_slow`)는 규칙의 60초 누적으로 잡는 장면입니다. "AI가 잡는다"고 말하지 않습니다.
 - `mac_flood_slow`는 실행 환경에 따라 규칙도 잡으므로 AI 장면으로 쓰지 않습니다(리허설이 "규칙이 탐지함"으로 실패 처리).

@@ -102,6 +102,7 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `arp_rep` | 정수 | 보낸 ARP 응답 |
 | `arp_grat` | 정수 | 보낸 Gratuitous ARP (보낸 IP = 찾는 IP) |
 | `arp_rep_unsolicited` | 정수 | 최근 5초 안에 요청이 없었는데 보낸 응답 |
+| `arp_rep_unsolicited_own` | 정수 | 그중 `meta.json`에 등록된 자기 IP를 알린 응답(게이트웨이의 주기적 알림 등). 규칙은 이것을 빼고 센다. 이전 버전 기록에는 없을 수 있다. |
 | `arp_ip_claims` | 정수 | ARP로 "내 IP"라고 주장한 서로 다른 IP 수 |
 | `arp_ip_conflicts` | 정수 | 주장한 IP 중, 대응표에 **다른 MAC**으로 등록된 IP 수 |
 | `dhcp_offer`, `dhcp_ack` | 정수 | 보낸 DHCP OFFER, ACK (서버 역할) |
@@ -109,12 +110,13 @@ SDN 차단은 이 네 값만 보고 규칙을 설치합니다.
 | `tcp_syn` | 정수 | 보낸 SYN (ACK 없는 SYN) |
 | `tcp_synack_in` | 정수 | 받은 SYN+ACK |
 | `tcp_rst_in` | 정수 | 받은 RST |
+| `tcp_handshakes` | 정수 | 맺어진 연결 수: SYN+ACK를 받은 뒤 30초 안에 같은 연결로 ACK를 보낸 횟수. SYN 플러드 규칙은 `tcp_syn − tcp_handshakes`(맺지 못한 SYN)를 본다. 이전 버전 기록에는 없을 수 있다. |
 | `icmp_unreach_in` | 정수 | 받은 ICMP 도달 불가 |
 | `dst_ips` | 정수 | 보낸 패킷의 서로 다른 목적지 IP 수 |
 | `dst_ports` | 정수 | 보낸 TCP/UDP의 서로 다른 목적지 포트 수 |
 | `dst_port_values` | 정수 배열 | 그 창에서 **연결을 시작한(SYN, ACK 없음)** 서로 다른 TCP 목적지 포트 번호. 응답 패킷의 포트는 넣지 않는다(SYN 플러드 피해자의 응답이 스캔으로 보이는 것을 막음). 1초 창을 이어 보는 저속 포트 스캔 규칙에서 창 사이 중복을 제거할 때 쓴다. 이전 버전 기록에는 이 필드가 없을 수 있다. |
 | `top_dst_share` | 실수 0~1 | 가장 많이 보낸 목적지 IP의 패킷 비율 |
-| `dns_resp` | 정수 | 보낸 DNS 응답 (DNS 스푸핑용) |
+| `dns_resp` | 정수 | 보낸 DNS 응답 (DNS 스푸핑용). 출발 포트 53인 것만 센다. 기기가 자기 이름을 알리는 mDNS(5353) 응답은 넣지 않는다(15주차, 부록 Q). |
 | `http_req` | 정수 | 보낸 HTTP 요청 (평문 요청 줄로 시작하는 TCP 조각, HTTP 플러드용). 이전 버전 기록에는 없을 수 있다. |
 | `extra` | 객체 | 모델 전용 특징 (예: Kitsune AfterImage 값) |
 

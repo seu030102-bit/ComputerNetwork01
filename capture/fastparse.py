@@ -35,7 +35,7 @@ class Pkt:
     """특징 계산에 쓰는 필드. 해당 계층이 없으면 None."""
     __slots__ = ("ts", "size", "smac", "dmac", "etype",
                  "arp_op", "arp_psrc", "arp_pdst", "arp_hwsrc",
-                 "ip_src", "ip_dst", "tcp_dport", "tcp_flags", "udp_dport",
+                 "ip_src", "ip_dst", "tcp_sport", "tcp_dport", "tcp_flags", "tcp_seq", "tcp_ack", "udp_sport", "udp_dport",
                  "dns_qr", "http_req", "icmp_type", "dhcp_kind", "bootp", "yiaddr", "chaddr")
 
     def __init__(self):
@@ -87,8 +87,11 @@ def parse(ts: float, data: bytes) -> Pkt | None:
 
     if proto == 6:
         if end >= l4 + 14:
+            p.tcp_sport = (data[l4] << 8) | data[l4 + 1]
             p.tcp_dport = (data[l4 + 2] << 8) | data[l4 + 3]
             p.tcp_flags = data[l4 + 13]
+            p.tcp_seq = int.from_bytes(data[l4 + 4:l4 + 8], "big")
+            p.tcp_ack = int.from_bytes(data[l4 + 8:l4 + 12], "big")
             pl = l4 + (data[l4 + 12] >> 4) * 4
             # 요청 줄로 시작하는 TCP 조각 = HTTP 요청 1개 (포트와 무관, 평문 HTTP만)
             if end > pl and data[pl:min(end, pl + 8)].startswith(_HTTP_METHODS):
@@ -98,7 +101,7 @@ def parse(ts: float, data: bytes) -> Pkt | None:
             sport = (data[l4] << 8) | data[l4 + 1]
             dport = (data[l4 + 2] << 8) | data[l4 + 3]
             ulen = (data[l4 + 4] << 8) | data[l4 + 5]
-            p.udp_dport = dport
+            p.udp_sport, p.udp_dport = sport, dport
             pl, pend = l4 + 8, min(end, l4 + ulen) if ulen >= 8 else end
             if pend > pl:
                 if sport in _DNS_PORTS or dport in _DNS_PORTS:
