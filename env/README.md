@@ -98,6 +98,14 @@ sudo python3 env/rehearsal.py --set web            # DNS·HTTP 4종
 sudo python3 env/rehearsal.py --set multi          # 스위치 3대 6종 (AI 모델 필요: multi_dhcp_join_6)
 ```
 
+규모 확장 시험은 `large_*` 시나리오입니다. 스위치 10대에 정상 PC 40대(c01~c40)를 더해 호스트가 47대입니다.
+큰 망은 pcap이 커지므로 `LAB_NO_PCAP=1`로 미러만 설정하고 실시간 분석만 합니다. PC 수는 `LAB_LARGE_CLIENTS`(1~80)로 바꿀 수 있습니다.
+
+```bash
+sudo LAB_NO_PCAP=1 python3 env/rehearsal.py --set large --repeat 5   # 정상 5분 + 공격 7종 (AI 모델 필요: large_normal_5min)
+python3 eval/scale_table.py data/runs/*-large_* --load <eval/load_sample.py 기록>
+```
+
 - `--live`는 `capture/live.py`(P2)를 먼저 띄워 `alerts_rule.jsonl`을 실험 중에 씁니다.
   대시보드를 켜 두면 경보가 바로 보입니다. `--controller=remote`를 함께 주면 컨트롤러가
   실제로 남긴 차단 기록이 `actions.jsonl`이 되고, offline action은 만들지 않습니다.
@@ -142,7 +150,7 @@ sudo python3 env/rehearsal.py --set alternate
 | 파일 | 내용 |
 |---|---|
 | `hosts.py` | **호스트 정의(단일 기준).** MAC·IP·포트를 여기만 고치면 토폴로지와 meta.json에 함께 반영됨 |
-| `topo.py` | Mininet 토폴로지(호스트 7대, 공격자 h4/h5). 스위치는 기본 1대, `LAB_TOPO=multi`면 3대 |
+| `topo.py` | Mininet 토폴로지(호스트 7대, 공격자 h4/h5). 스위치는 기본 1대, `LAB_TOPO=multi`면 3대, `large`면 10대 |
 | `scenarios.py` | 시나리오 정의(공격자, 대상, 속도, 회피 여부 → label에 반영) |
 | `run.py` | 실험 실행기: 망 구성(DNS·DHCP 서버 포함) → meta.json → 캡처 → 정상 트래픽 → 공격 → labels.jsonl |
 | `selfcheck.py` | 환경 점검(프로그램, ping, DNS, DHCP). 새로 세팅한 뒤 한 번 실행 |
@@ -177,6 +185,15 @@ sudo python3 env/rehearsal.py --set alternate
   h2, h4(공격자) ──[ s2 ]──[ s1 ]──[ s3 ]── h3, h5(공격자)
                              │
                         h1, gw, dhcp
+
+  LAB_TOPO=large (스위치 10대, 3단 트리. 기본 호스트 자리는 multi와 같음)
+
+                        [ s1 ] ── h1, gw, dhcp
+            ┌─────────────┼──────────────┐
+         [ s2 ]         [ s3 ]         [ s4 ]      ← h2·h4는 s2, h3·h5는 s3
+         │     │        │     │        │     │
+      [ s5 ] [ s6 ]  [ s7 ] [ s8 ]  [ s9 ] [ s10 ]
+  정상 PC c01~c40(10.0.0.10~49)은 s2~s10에 4~5대씩
 ```
 
 ## 검증 상태 (2026-11-13, WSL2에서 실제 실행)

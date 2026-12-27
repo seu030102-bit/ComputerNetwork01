@@ -1,0 +1,2 @@
+{"v":1,"type":"action","ts":1798357281.7121336,"action":"block","target":{"mac":null,"ip":null,"sw":"s2","port":4},"alert_id":"rule-000001","reason":"alert rule-000001 dhcp_starve → drop in_port=4 (MAC 미상, 포트 차단)","expires_ts":1798357580.8448179,"ok":true,"install_ms":0.09083747863769531}
+{"v":1,"type":"action","ts":1798357290.957886,"action":"block","target":{"mac":null,"ip":null,"sw":"s2","port":4},"alert_id":"rule-000002","reason":"alert rule-000002 dhcp_starve → drop in_port=4 (MAC 미상, 포트 차단)","expires_ts":1798357590.8511486,"ok":true,"install_ms":0.10347366333007812}
